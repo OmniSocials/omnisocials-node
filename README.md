@@ -58,7 +58,7 @@ The API allows **100 requests per minute** per API key. When you exceed it, the 
 
 ## Return values
 
-Methods return the parsed response body as-is: single items come back as `{ data: {...} }`, lists as `{ data: [...], pagination: {...} }`, and some responses carry extra sibling keys (media uploads include `compatibility`, PDF uploads include `slides` and `media_ids`, post creates targeting X with a URL in the text include `warnings`). Endpoints that respond `204 No Content` (deletes) resolve to `null`.
+Methods return the parsed response body as-is: single items come back as `{ data: {...} }`, lists as `{ data: [...], pagination: {...} }`, and some responses carry extra sibling keys (media uploads include `compatibility`, PDF uploads include `slides` and `media_ids`, post create and update answers can include `warnings`: `x_url_post_credits`, `image_fit` and `ignored_fields`). Endpoints that respond `204 No Content` (deletes) resolve to `null`.
 
 ## Posts
 
@@ -106,7 +106,7 @@ await client.posts.update(proposal.id, { draft: false });
 
 ### Comment-to-DM automations
 
-Answer a keyword in an Instagram comment with a DM, once per person, with an optional public reply under the comment. Pass `comment_dm_automation` on `create` (Instagram must be in `channels`) and the automation is bound to that post; it starts listening once the post is live. Needs the opt-in `automations:write` scope on the key. `client.automations` manages the automations themselves (`list`, `get`, `create`, `update`, `delete`) and reads their activity (`listEvents`, `automations:read`). On `update`, `comment_dm_automation` as an object replaces the post's automation and `null` removes it. Instagram rules: one private reply per comment, within 7 days; OmniSocials caps sends at 700 DMs an hour per account, and an answer over the cap waits in a queue for up to a day.
+Answer a keyword in an Instagram comment with a DM, once per person, with an optional public reply under the comment. Pass `comment_dm_automation` on `create` (Instagram must be in `channels`) and the automation is bound to that post; it starts listening once the post is live. Needs the opt-in `automations:write` scope on the key. `client.automations` manages the automations themselves (`list`, `get`, `create`, `update`, `delete`) and reads their activity and results (`listEvents`, `results`, `eventStory`, `automations:read`). On `update`, `comment_dm_automation` as an object replaces the post's automation and `null` removes it. Instagram rules: one private reply per comment, within 7 days; OmniSocials caps sends at 700 DMs an hour per account, and an answer over the cap waits in a queue for up to a day.
 
 ```ts
 const { data: post } = await client.posts.create({
@@ -135,7 +135,7 @@ for (const event of events.data) {
 }
 ```
 
-The events response is `{ data, counts, pagination }`, not the plain list: `counts` is the number of events per outcome (`sent`, `skipped`, `failed`, `pending`, `queued`, `opted_out`, `waiting`). An automation can also listen on a post published outside OmniSocials (`client.automations.create({ instagram_media_id, ... })`), on the next post the workspace publishes (`trigger: { scope: "next_post" }`) or on every post (`scope: "any"`), and on DMs and story replies (`trigger: { kinds: ["dm", "story_reply"] }`).
+The events response is `{ data, counts, pagination }`, not the plain list: `counts` is the number of events per outcome (`sent`, `skipped`, `failed`, `pending`, `queued`, `opted_out`, `waiting`). An automation can also listen on a post published outside OmniSocials (`client.automations.create({ instagram_media_id, ... })`), on the next post the workspace publishes (`trigger: { scope: "next_post" }`) or on every post (`scope: "any"`), and on DMs and story replies (`trigger: { kinds: ["dm", "story_reply"] }`). `match: "word"` (the default) takes the keyword as a whole word, in the forms people write it: capitals, accents, fancy letters, longer letter runs like "guideee", a plural or common ending like "guides". It never matches part of another word ("linkedin" does not match "link") and catches no typos. An event that matched another form carries `event.match` (`{ keyword: "guide", word: "GUIDES" }`).
 
 Follow first (`actions.follow_gate`, Instagram only) sends the link only to people who follow the account. On a comment the private reply is a first message with one button ("Send me the link"); a tap makes OmniSocials ask Instagram whether the person follows. A follower gets `actions.dm.text`, anyone else gets the `not_following` message with its button ("I follow now"), and every later tap checks again. A DM or a story reply is checked at once. When Instagram gives no answer the link goes out anyway. Texts hold 640 characters, buttons 20; leave them out for the defaults. A person who has not followed yet is an event with outcome `waiting` and `event.follow_gate` (`state`, `taps`, `followed`, `checked`, `after_ask`); `automation.stats.followed` counts the people who followed after the ask. `enabled: true` on a Facebook or X automation is a `400 follow_gate_instagram_only`.
 
@@ -166,6 +166,39 @@ await client.automations.update(automationId, {
     },
   },
 });
+```
+
+A link button under the DM (`actions.dm.button`, Instagram and Facebook) shows a button with your `title` (1 to 20 characters) that opens `url`: an `https://` address of up to 900 characters (an `http://` address is a `400 validation_error`; the answer carries the parsed address, so a space becomes `%20`). With a button the DM text holds 640 characters (else 1000). Instagram shows the button on every answer; Facebook shows it on a DM answer in Messenger, while a Facebook comment answer puts the address on its own line under the text instead (that one is not counted). The button opens a short link on OmniSocials that counts the tap and forwards to your `url`. The short link works for 60 days after the DM and while your organisation has a plan, and a link checker never counts. The follow-up's button is counted the same way when its address starts with `https://` (an `http://` one goes out as it is); a link you write in the DM text itself is never changed or counted. `automation.stats.linked` / `clicked` count the answers with a button and the first taps, `follow_up_clicks` the follow-up taps, and `answered` the people who wrote back within 7 days. On `update`, `button: null` removes it. Set it with `client.automations.create()` or `update()`: a post's `comment_dm_automation` takes no button (a later post update keeps a stored one). X has no buttons in DMs: a button there is a `400 dm_button_not_supported`.
+
+```ts
+const { data: automation } = await client.automations.create({
+  post_id: "1024",
+  trigger: { keywords: ["guide"] },
+  actions: {
+    dm: {
+      text: "Here is the guide you asked for 👇",
+      button: { title: "Get the guide", url: "https://example.com/guide" },
+    },
+  },
+});
+```
+
+`client.automations.results(id, { period, time_zone })` shows how one automation did: `period` is `7d`, `30d` (default) or `all`, and `time_zone` (an IANA name, default UTC) sets the days of the chart. The answer has `steps` (`commented`, `got_dm`, `tapped`, `got_link`, `followed`, `linked`, `clicked`, `follow_ups`, `follow_up_clicked`, `answered`, `variants`, `public_replies`), `comments` on the automation's posts, `not_sent` (why people got no DM, most first), `series` (one count per step per day, per week for `all`: `sent`, `clicked`, `commented`, `answered`, `not_sent`, `tapped`, `got_link`, `follow_ups`) and `posts` (the posts that went live through OmniSocials on the automation's channel in the period, at most 9). `listEvents` takes `filter: "clicked"` (people who tapped the button) or `"answered"` (people who wrote back), and `outcome: "not_sent"` (skipped and failed together); its `counts` carry `clicked` and `answered` too. `eventStory(id, eventId)` gives one person's whole story: the event, what they wrote, the post, the DM and the conversation after it (`messages`, and `said` for a DM, need the `inbox:read` scope; without it they are `null`).
+
+```ts
+const { data: results } = await client.automations.results(automation.id, {
+  period: "7d",
+  time_zone: "Europe/Amsterdam",
+});
+console.log(results.steps.got_dm, results.steps.clicked); // 36 12
+for (const point of results.series) console.log(point.day, point.sent, point.clicked);
+
+const tapped = await client.automations.listEvents(automation.id, { filter: "clicked" });
+console.log(tapped.counts.clicked, tapped.data[0]?.clicked_at);
+
+const { data: story } = await client.automations.eventStory(automation.id, tapped.data[0].id);
+console.log(story.said, story.event.clicked_at);
+for (const m of story.messages ?? []) console.log(m.at, m.direction, m.text);
 ```
 
 A Facebook Page works the same way, and the DM lands in Messenger: pass `platform: "facebook"` to `client.automations.create()`, or `facebook_post_id` for a Page post published outside OmniSocials. On a post, `comment_dm_automation: { platforms: ["instagram", "facebook"], ... }` makes one automation per channel with the same keywords and DM. Facebook has no story replies.

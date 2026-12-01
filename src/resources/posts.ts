@@ -73,6 +73,12 @@ export class PostsResource {
    * uncropped (`action` is `cropped`, `kept` or `crop_failed`); `media_fit`
    * on the params steers it per channel.
    *
+   * A top-level body field the endpoint does not read is no error, but the
+   * `warnings` array then starts with an `ignored_fields` entry whose
+   * `fields` lists them (e.g. `["platforms"]`); nothing under them was
+   * saved. Channel options go at the top level (`linkedin: { first_comment }`),
+   * not under `platforms`.
+   *
    * `comment_dm_automation` binds a comment-to-DM automation to the post
    * (Instagram or Facebook must be in `channels`; `platforms` picks the
    * channels; needs the `automations:write` scope on the key). The response
@@ -106,7 +112,9 @@ export class PostsResource {
    * `PATCH /posts/:id` - update a draft or scheduled post. Like {@link create},
    * the response can carry a top-level `warnings` array: `image_fit` entries
    * when the update changes the images or `media_fit` (`media_fit` alone
-   * re-decides the stored images; `keep` gives the original back).
+   * re-decides the stored images; `keep` gives the original back), and an
+   * `ignored_fields` entry first when the body has top-level fields the
+   * update does not read (listed in `fields`).
    * `comment_dm_automation` as an object replaces the post's comment-to-DM
    * automations (a channel no longer in `platforms` loses its automation),
    * `null` removes them all, omitted leaves them (needs the

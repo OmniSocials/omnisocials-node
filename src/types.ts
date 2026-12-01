@@ -560,6 +560,26 @@ export interface UpdatePostParams {
   /** Entries accept `{ url, alt }` objects for per-media alt text. */
   media_urls?: MediaUrlInput[] | Record<string, MediaUrlInput[]>;
   type?: string;
+  /**
+   * Link card (LinkedIn / Facebook text posts), as on create. An http(s)
+   * URL sets it: the same URL as stored keeps the stored title, description
+   * and thumbnail; another URL starts a new card with only this request's
+   * link fields. `null` or `""` removes the card; omit to leave it untouched.
+   */
+  link_url?: string | null;
+  /**
+   * Title of the link card: a string sets it, `null` or `""` removes it.
+   * Without `link_url` it changes the stored card (a post without a card
+   * answers 400).
+   */
+  link_title?: string | null;
+  /** Description of the link card; same rules as `link_title`. */
+  link_description?: string | null;
+  /**
+   * Thumbnail of the link card; same rules as `link_title`. Must be http(s):
+   * unlike create, which drops a bad thumbnail, an update answers 400.
+   */
+  link_thumbnail_url?: string | null;
   location_id?: string;
   collaborators?: string[];
   user_tags?: UserTag[];
@@ -767,11 +787,15 @@ export interface Post {
 /**
  * One entry of the optional top-level `warnings` array on post create and
  * update responses (a sibling of `data`, omitted when there is nothing to
- * warn about). Two codes. `x_url_post_credits`: X bills API posts whose text
- * contains a URL at a premium, and OmniSocials passes that through as prepaid
- * credits (20 credits per URL-containing tweet; threads billed per part with
- * a link). Debiting starts at `enforce_from` (2026-08-14); if the company
- * balance can't cover it at publish time, only the X target fails and can be
+ * warn about). Three codes. `ignored_fields` (first in the array when
+ * present): top-level body fields the endpoint does not read, listed in
+ * `fields`; nothing under them was saved (channel options go at the top
+ * level, `linkedin: { first_comment }`, not under `platforms`).
+ * `x_url_post_credits`: X bills API posts whose text contains a URL at a
+ * premium, and OmniSocials passes that through as prepaid credits (20
+ * credits per URL-containing tweet; threads billed per part with a link).
+ * Debiting starts at `enforce_from` (2026-08-14); if the company balance
+ * can't cover it at publish time, only the X target fails and can be
  * retried after topping up in the dashboard (Settings -> Organisation ->
  * Billing -> Credits). Posts without links stay free. `image_fit`: a feed
  * image whose ratio is outside what a channel shows uncropped; `action` says
@@ -779,10 +803,15 @@ export interface Post {
  * `platform`, `media_url`, `ratio`, `target` and `crop_url`.
  */
 export interface PostWarning {
-  /** Warning identifier: "x_url_post_credits" or "image_fit". */
+  /** Warning identifier: "ignored_fields", "x_url_post_credits" or "image_fit". */
   code: string;
   /** Human-readable explanation. */
   message: string;
+  /**
+   * `ignored_fields`: the top-level body fields the endpoint did not read,
+   * e.g. ["platforms"] (at most 20, each cut to 64 characters).
+   */
+  fields?: string[];
   /** Credits this post will use when it publishes. */
   credits_required?: number;
   /** The company's current credit balance (null if unavailable). */
@@ -814,7 +843,8 @@ export interface CreatePostResponse extends ItemResponse<Post> {
 /**
  * Response of `posts.update`: `{ data, warnings? }`. The same envelope as
  * {@link CreatePostResponse}; `warnings` carries the `image_fit` decisions
- * when the update changes the images or `media_fit`.
+ * when the update changes the images or `media_fit`, and `ignored_fields`
+ * when the body has top-level fields the update does not read.
  */
 export type UpdatePostResponse = CreatePostResponse;
 
@@ -1876,8 +1906,12 @@ export interface PinterestProductTagsResult {
 export type AutomationTriggerKind = "comment" | "dm" | "story_reply";
 
 /**
- * How the keywords are matched: `word` (whole word), `contains` (anywhere in
- * the text) or `any` (every message, no keywords needed).
+ * How the keywords are matched. `word` (default): the keyword as a whole
+ * word, in the forms people write it (capitals, accents, fancy letters,
+ * longer letter runs like "guideee", a plural or common ending like
+ * "guides"), never part of another word ("linkedin" does not match "link"),
+ * no typos. `contains`: the keyword anywhere in the text. `any`: every
+ * message, no keywords needed.
  */
 export type AutomationMatch = "word" | "contains" | "any";
 
@@ -1951,11 +1985,43 @@ export interface FollowGate {
   not_following: FollowGateMessage;
 }
 
-/** The optional link button under a follow-up. */
+/**
+ * The optional link button under a follow-up. With an `https://` address a
+ * tap opens a short link on OmniSocials that counts it
+ * (`stats.follow_up_clicks`, the event's `follow_up.clicked_at`) and
+ * forwards to `url`; an `http://` address goes out as it is and is not
+ * counted.
+ */
 export interface FollowUpButton {
   /** 1 to 20 characters. */
   title: string;
   /** A web address that starts with `https://` or `http://`, max 2000 characters. */
+  url: string;
+}
+
+/**
+ * The link button under the DM (`actions.dm.button`, Instagram and
+ * Facebook). With a button the DM text holds 640 characters (else 1000).
+ * Instagram shows it as a button on every answer (the private reply to a
+ * comment, a DM answer, the link after Follow first or after the tap
+ * step). Facebook shows it on a DM answer in Messenger; a Facebook comment
+ * answer (the private reply) has no button, so the address goes on its own
+ * line under the text, and that one is not counted. The button opens a
+ * short link on OmniSocials (`https://backend.omnisocials.com/l/...`) that
+ * counts the tap and forwards to `url`. The short link works for 60 days
+ * after the DM and only while the organisation has a plan (after that it
+ * answers 404); a link checker or a HEAD request never counts. A link you
+ * write in the DM text itself is never rewritten or counted. X has no
+ * buttons in DMs.
+ */
+export interface AutomationDmButton {
+  /** 1 to 20 characters. */
+  title: string;
+  /**
+   * A web address that starts with `https://`, max 900 characters (an
+   * `http://` address is a `400 validation_error`). Stored and returned as
+   * the parsed address (a space becomes `%20`).
+   */
   url: string;
 }
 
@@ -1999,7 +2065,8 @@ export interface FollowUp {
 
 /** The `actions` block of an {@link Automation}: the DM, and the optional public reply under the comment. */
 export interface AutomationActions {
-  dm: { text: string };
+  /** The DM, and its link button (`null` when none; always `null` on X). */
+  dm: { text: string; button: AutomationDmButton | null };
   /** Comment kind only: one of `variations` is posted under the comment. */
   public_reply?: { enabled: boolean; variations: string[] };
   /** Follow first with its texts; `null` on Facebook and X automations (no follow status there). */
@@ -2028,6 +2095,14 @@ export interface AutomationStats {
   follow_ups_sent: number;
   /** Follow-ups kept back (see {@link AutomationEventFollowUp} `reason`). */
   follow_ups_skipped: number;
+  /** Answers sent with a link button that counts taps (`actions.dm.button`). */
+  linked: number;
+  /** Those link buttons tapped (the first tap per answer). */
+  clicked: number;
+  /** Follow-up link buttons tapped (the first tap per follow-up). */
+  follow_up_clicks: number;
+  /** People who wrote back within 7 days of the answer. */
+  answered: number;
   last_event_at: string | null;
 }
 
@@ -2145,6 +2220,18 @@ export interface AutomationEvent {
   follow_gate: AutomationEventFollowGate | null;
   /** The follow-up of this answer; `null` when it has none. */
   follow_up: AutomationEventFollowUp | null;
+  /** The answer carried a link button that counts taps (`actions.dm.button`). */
+  linked: boolean;
+  /** The first tap on the DM's link button (ISO 8601), or `null`. */
+  clicked_at: string | null;
+  /** When the person wrote back, within 7 days of the answer (first time only; ISO 8601), or `null`. */
+  replied_at: string | null;
+  /**
+   * The comment or message matched a keyword as another form of it (for
+   * example the keyword "link" written as "LINKS"); `null` when it matched
+   * as written.
+   */
+  match: AutomationEventMatch | null;
   created_at: string;
   sent_at: string | null;
   [key: string]: unknown;
@@ -2196,16 +2283,36 @@ export interface AutomationEventFollowUp {
   /** `skipped`: `reason` in plain words; `failed`: the error text. */
   reason_label: string | null;
   platform_message_id: string | null;
+  /** The first tap on the follow-up's link button (ISO 8601), or `null`. */
+  clicked_at: string | null;
+}
+
+/** `match` of an {@link AutomationEvent}: the keyword, and the form the person wrote. */
+export interface AutomationEventMatch {
+  keyword: string;
+  /**
+   * The word as the person wrote it, e.g. "LINKS" for the keyword "link".
+   * `null` on a `dm` or `story_reply` event when the key lacks the
+   * `inbox:read` scope (the same rule as `trigger_text`).
+   */
+  word: string | null;
 }
 
 /**
  * Response of `automations.listEvents()`. NOT the plain list envelope: next
  * to `data` it carries `counts` (events per outcome, e.g. `{ sent: 12,
- * skipped: 3 }`; an outcome with no events is left out) and `pagination`.
+ * skipped: 3 }`; an outcome with no events is left out, plus `clicked` and
+ * `answered`) and `pagination`.
  */
 export interface AutomationEventsResponse {
   data: AutomationEvent[];
-  counts: Partial<Record<AutomationEventOutcome, number>>;
+  /**
+   * Events per outcome, plus `clicked` (people who tapped the DM's link
+   * button) and `answered` (people who wrote back within 7 days of the
+   * answer). All are counted over every event of the automation; `clicked`
+   * and `answered` overlap the outcome counts, so do not add them up.
+   */
+  counts: Partial<Record<AutomationEventOutcome, number>> & { clicked: number; answered: number };
   pagination: Pagination;
   [key: string]: unknown;
 }
@@ -2221,7 +2328,7 @@ export interface AutomationTriggerInput {
   scope?: "post" | "next_post" | "any";
   /** Up to 20, 60 characters each. Required unless `match` is `any`. */
   keywords?: string[];
-  /** Default `word`. */
+  /** Default `word` (the keyword as a whole word, in the forms people write it; see {@link AutomationMatch}). */
   match?: AutomationMatch;
 }
 
@@ -2265,13 +2372,29 @@ export interface FollowUpInput {
   tap?: { text?: string; button?: string };
 }
 
-/** `actions` on `automations.create()` / `automations.update()` and in `comment_dm_automation`. */
+/**
+ * `actions` on `automations.create()` / `automations.update()`; in a post's
+ * `comment_dm_automation` the same without `dm.button` (see
+ * {@link CommentDmActionsInput}).
+ */
 export interface AutomationActionsInput {
   /**
-   * The DM to send (`text` max 1000 characters). With Follow first on, or
-   * the tap step of a follow-up, this is the link message sent after the tap.
+   * The DM to send (`text` max 1000 characters, 640 with a `button`). With
+   * Follow first on, or the tap step of a follow-up, this is the link
+   * message sent after the tap. `button` (Instagram and Facebook, see
+   * {@link AutomationDmButton}) puts a link button under it that counts
+   * taps: `title` 1 to 20 characters, `url` an `https://` address of up to
+   * 900 (stored and returned as the parsed address, a space becomes `%20`).
+   * On update, leaving `button` out keeps the stored
+   * button, `null` removes it and a new one replaces it (send `title` and
+   * `url` together). A button on an X automation is a
+   * `400 dm_button_not_supported` (`null` is fine there); other bad input
+   * is a `400 validation_error` ("dm.button.title needs 1 to 20 characters",
+   * "dm.button.url must be a web address that starts with https:// (at
+   * most 900 characters)", "A DM with a link button can hold 640
+   * characters").
    */
-  dm: { text: string };
+  dm: { text: string; button?: AutomationDmButton | null };
   /** Comment kind only: up to 10 variations of 300 characters; one is posted under the comment. */
   public_reply?: { enabled?: boolean; variations?: string[] };
   /**
@@ -2290,6 +2413,9 @@ export interface AutomationActionsInput {
    */
   follow_up?: FollowUpInput | false | null;
 }
+
+/** `actions` in a post's `comment_dm_automation`: no `dm.button` there. */
+export type CommentDmActionsInput = Omit<AutomationActionsInput, "dm"> & { dm: { text: string } };
 
 /** `limits` on `automations.create()` / `automations.update()` and in `comment_dm_automation`. */
 export interface AutomationLimitsInput {
@@ -2381,11 +2507,198 @@ export interface ListAutomationsParams {
   post_id?: string;
 }
 
+/**
+ * `filter` on `automations.listEvents()`: `clicked` = people who tapped the
+ * DM's link button, `answered` = people who wrote back within 7 days of the
+ * answer.
+ */
+export type AutomationEventFilter = "clicked" | "answered";
+
+/**
+ * `outcome` on `automations.listEvents()`: one {@link AutomationEventOutcome},
+ * or `not_sent` = `skipped` and `failed` together (the people who got no DM).
+ */
+export type AutomationEventOutcomeFilter = AutomationEventOutcome | "not_sent";
+
 export interface ListAutomationEventsParams {
-  outcome?: AutomationEventOutcome;
+  /** Only the events with this outcome; `not_sent` = `skipped` and `failed` together. */
+  outcome?: AutomationEventOutcomeFilter;
+  /** Only the people who tapped the link button (`clicked`) or wrote back (`answered`). Combines with `outcome`. */
+  filter?: AutomationEventFilter;
   /** 1 to 100, default 25. */
   limit?: number;
   offset?: number;
+}
+
+/** `period` of `automations.results()`: the last 7 or 30 days, or since the automation was made. */
+export type AutomationResultsPeriod = "7d" | "30d" | "all";
+
+export interface AutomationResultsParams {
+  /** Default `30d`. Another value is a `400 validation_error`. */
+  period?: AutomationResultsPeriod;
+  /**
+   * An IANA time zone name, e.g. `Europe/Amsterdam` (default `UTC`). The
+   * days of `series` are counted in it. An unknown zone falls back to UTC;
+   * the answer's `time_zone` says which one was used.
+   */
+  time_zone?: string;
+}
+
+/** `steps` of {@link AutomationResults}: counts over the events made in the period. */
+export interface AutomationResultSteps {
+  /** Every matched comment or message (not a STOP message). */
+  commented: number;
+  /** The first answer went out (sent, or waiting for a tap). */
+  got_dm: number;
+  /** The person tapped the Follow first or tap step button. */
+  tapped: number;
+  /** The link went out after that tap. */
+  got_link: number;
+  /** Followed after the follow ask (Follow first). */
+  followed: number;
+  /** Answers with a link button that counts taps. */
+  linked: number;
+  /** Those link buttons tapped (the first tap per answer). */
+  clicked: number;
+  /** Follow-ups that went out. */
+  follow_ups: number;
+  /** Follow-up link buttons tapped. */
+  follow_up_clicked: number;
+  /** People who wrote back within 7 days of the answer. */
+  answered: number;
+  /** Matched as another form of a keyword (see the event's `match.word`). */
+  variants: number;
+  /** Public replies posted under comments. */
+  public_replies: number;
+}
+
+/** One reason people got no DM, in `not_sent` of {@link AutomationResults}. */
+export interface AutomationNotSent {
+  /** The reason in plain words. */
+  label: string;
+  outcome: "skipped" | "failed" | (string & {});
+  count: number;
+}
+
+/** One day (one week from Monday for period `all`) of `series` in {@link AutomationResults}. */
+export interface AutomationSeriesPoint {
+  /** `YYYY-MM-DD`, in the answer's `time_zone`. */
+  day: string;
+  /** Answers that went out. */
+  sent: number;
+  /** First taps on the link button. */
+  clicked: number;
+  /** Matched comments and messages, by the time of the comment or message. */
+  commented: number;
+  /** People who wrote back within 7 days of the answer, by the time of their first message back. */
+  answered: number;
+  /** People who got no DM (skipped or failed), by the time of the comment or message. */
+  not_sent: number;
+  /** Taps of the Follow first or tap step button, by the time of the comment or message. */
+  tapped: number;
+  /** Links sent after that tap, by the time of the comment or message. */
+  got_link: number;
+  /** Follow-ups that went out, by the time of the comment or message. */
+  follow_ups: number;
+}
+
+/**
+ * One post of `posts` in {@link AutomationResults}: a post that went live
+ * through OmniSocials on the automation's channel in the period (the
+ * numbered pins on the dashboard's chart).
+ */
+export interface AutomationResultPost {
+  /** The OmniSocials post id. */
+  post_id: string;
+  /** The day it went live, `YYYY-MM-DD` in the answer's `time_zone`. */
+  day: string;
+  platform: "instagram" | "facebook" | (string & {});
+  /** The post type: `post`, `reel`, `story`, `carousel` and so on. */
+  kind: string;
+  /** The first line of the caption (80 characters); empty when there is none. */
+  title: string;
+  /** The first picture of the post, or the still of its first video; `null` when there is none. */
+  thumbnail: string | null;
+}
+
+/** Answer of `automations.results()`: how one automation did over a period. */
+export interface AutomationResults {
+  period: AutomationResultsPeriod;
+  /** ISO 8601: now minus 7 or 30 days; for `all` the automation's creation. */
+  from: string;
+  /** ISO 8601: now. */
+  to: string;
+  /** `week` for period `all` (each bucket starts on a Monday), else `day`. */
+  unit: "day" | "week";
+  /** The time zone the days are counted in. */
+  time_zone: string;
+  steps: AutomationResultSteps;
+  /**
+   * Comments on the automation's posts in the period (from the inbox; for
+   * scope `any` every comment on the account); `null` without a comment
+   * trigger.
+   */
+  comments: number | null;
+  /** Why people got no DM, most first. */
+  not_sent: AutomationNotSent[];
+  /**
+   * One count per step per day (per week for `all`): `sent`, `clicked`,
+   * `commented`, `answered`, `not_sent`, `tapped`, `got_link` and
+   * `follow_ups`. Every day of the period is there, 0 when none.
+   */
+  series: AutomationSeriesPoint[];
+  /**
+   * The posts that went live through OmniSocials on the automation's
+   * channel in the period, oldest first, at most 9 (an automation on one
+   * post lists that post only). Empty on X and without a comment trigger.
+   * Compare a post's `day` with `series` to see which post brought the
+   * comments.
+   */
+  posts: AutomationResultPost[];
+}
+
+/** One message of `messages` in {@link AutomationStory}. */
+export interface AutomationStoryMessage {
+  /** The inbox message id. */
+  id: string;
+  /** `incoming` = the person wrote it; `outgoing` = the account sent it. */
+  direction: "incoming" | "outgoing" | (string & {});
+  /** The message (1000 characters). */
+  text: string | null;
+  /** ISO 8601. */
+  at: string;
+  /** `true` when an automation sent it (the answer, the link or the follow-up), `false` for a reply a person typed. */
+  automation: boolean;
+}
+
+/**
+ * Answer of `automations.eventStory()`: one person's story with an
+ * automation (the dashboard's person panel).
+ */
+export interface AutomationStory {
+  event_id: string;
+  /** The event, the same object as one row of `automations.listEvents()`. */
+  event: AutomationEvent;
+  /** What the person did: `comment`, `dm` or `story_reply`. */
+  kind: AutomationTriggerKind;
+  /**
+   * The comment or message (1000 characters). For `dm` and `story_reply`
+   * only with the `inbox:read` scope; otherwise `null`.
+   */
+  said: string | null;
+  /** The post the comment is on, as the inbox stored it; `null` for a DM or story reply, or when the inbox has no copy. */
+  post: { caption: string | null; thumbnail: string | null } | null;
+  /**
+   * What the automation sends now: its current DM text and the label of
+   * its link button (`null` when none). What was really sent is in `messages`.
+   */
+  dm: { text: string | null; button: string | null };
+  /**
+   * The DM conversation with the person from 5 minutes before the comment
+   * to 8 days after it, oldest first, at most 60 messages. `null` without
+   * the `inbox:read` scope: DMs are private.
+   */
+  messages: AutomationStoryMessage[] | null;
 }
 
 /**
@@ -2399,7 +2712,12 @@ export interface ListAutomationEventsParams {
  */
 export interface CommentDmAutomationInput {
   trigger?: { keywords?: string[]; match?: AutomationMatch };
-  actions: AutomationActionsInput;
+  /**
+   * As on `automations.create()`, but the DM takes no link button here: set
+   * `actions.dm.button` with `automations.update()` on the automation (a
+   * later `posts.update()` keeps a stored button).
+   */
+  actions: CommentDmActionsInput;
   limits?: AutomationLimitsInput;
   /**
    * The channels that get the automation: one automation per listed

@@ -55,7 +55,7 @@ const surface = {
   credits: ["get"],
   locations: ["search", "validate"],
   pinterest: ["listProducts", "validateProduct"],
-  automations: ["list", "get", "create", "update", "delete", "listEvents"],
+  automations: ["list", "get", "create", "update", "delete", "listEvents", "results", "eventStory"],
   ads: ["listAccounts", "capabilities", "list", "get", "boost", "boostMulti", "update", "activate", "activateMulti", "pause", "resume", "delete", "overview", "suggestions", "researchKeywords", "keywordMetrics"],
   webhooks: ["list", "get", "create", "update", "delete", "rotateSecret"],
   limits: ["list"],
@@ -327,8 +327,109 @@ assert.equal(rl.status, 429);
     assert.equal(last().method, "PATCH");
     assert.deepEqual(JSON.parse(last().body), { tags: null });
 
+    // The link card on update: link_url + link_title are sent, null removes.
+    await tagged.posts.update("1024", { link_url: "https://example.com/blog/new-feature", link_title: "New feature" });
+    assert.deepEqual(JSON.parse(last().body), { link_url: "https://example.com/blog/new-feature", link_title: "New feature" });
+    await tagged.posts.update("1024", { link_url: null });
+    assert.deepEqual(JSON.parse(last().body), { link_url: null });
+
     await tagged.posts.create({ content: "Hi", channels: ["instagram"], tags: ["Question"] });
     assert.deepEqual(JSON.parse(last().body).tags, ["Question"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Automations: results, the events filter and the DM link button ──────────
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: new URL(String(url)), rawUrl: String(url), method: init.method, body: init.body });
+    return new Response(
+      JSON.stringify({
+        data: {
+          period: "7d",
+          from: "2026-11-22T10:00:00.000Z",
+          to: "2026-11-29T10:00:00.000Z",
+          unit: "day",
+          time_zone: "Europe/Amsterdam",
+          steps: { commented: 40, got_dm: 36, linked: 36, clicked: 12, answered: 3, variants: 5 },
+          comments: 52,
+          not_sent: [{ label: "Already got the DM", outcome: "skipped", count: 4 }],
+          series: [
+            { day: "2026-11-23", sent: 6, clicked: 2, commented: 7, answered: 1, not_sent: 1, tapped: 0, got_link: 0, follow_ups: 0 },
+          ],
+          posts: [
+            { post_id: "88123", day: "2026-11-23", platform: "instagram", kind: "reel", title: "Comment GUIDE", thumbnail: null },
+          ],
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 0 });
+    const last = () => calls[calls.length - 1];
+
+    const res = await c.automations.results("318", { period: "7d", time_zone: "Europe/Amsterdam" });
+    assert.equal(last().method, "GET");
+    assert.equal(last().url.pathname, "/v1/automations/318/results");
+    assert.equal(last().url.searchParams.get("period"), "7d");
+    assert.equal(last().url.searchParams.get("time_zone"), "Europe/Amsterdam");
+    assert.equal(res.data.steps.clicked, 12);
+    assert.equal(res.data.series[0].day, "2026-11-23");
+    assert.equal(res.data.series[0].not_sent, 1);
+    assert.equal(res.data.series[0].commented, 7);
+    assert.equal(res.data.posts[0].post_id, "88123");
+    assert.equal(res.data.posts[0].thumbnail, null);
+
+    await c.automations.results("a/b");
+    assert.equal(last().rawUrl, "https://api.omnisocials.com/v1/automations/a%2Fb/results");
+    assert.equal(last().url.search, "", "no query when period and time_zone are left out");
+    calls.length = 0;
+    for (const bad of ["", ".", ".."]) {
+      await assert.rejects(c.automations.results(bad), OmniSocialsError);
+    }
+    assert.equal(calls.length, 0, "a bad id sends nothing");
+
+    await c.automations.listEvents("318", { filter: "clicked", outcome: "sent", limit: 10 });
+    assert.equal(last().url.pathname, "/v1/automations/318/events");
+    assert.equal(last().url.searchParams.get("filter"), "clicked");
+    assert.equal(last().url.searchParams.get("outcome"), "sent");
+    assert.equal(last().url.searchParams.get("limit"), "10");
+    await c.automations.listEvents("318");
+    assert.equal(last().url.searchParams.has("filter"), false);
+    await c.automations.listEvents("318", { outcome: "not_sent" });
+    assert.equal(last().url.searchParams.get("outcome"), "not_sent");
+
+    await c.automations.eventStory("318", "5521");
+    assert.equal(last().method, "GET");
+    assert.equal(last().url.pathname, "/v1/automations/318/events/5521/story");
+    assert.equal(last().url.search, "");
+    await c.automations.eventStory("a/b", "c/d");
+    assert.equal(last().rawUrl, "https://api.omnisocials.com/v1/automations/a%2Fb/events/c%2Fd/story");
+    calls.length = 0;
+    for (const bad of ["", ".", ".."]) {
+      await assert.rejects(c.automations.eventStory(bad, "5521"), OmniSocialsError);
+      await assert.rejects(c.automations.eventStory("318", bad), OmniSocialsError);
+    }
+    assert.equal(calls.length, 0, "a bad automation or event id sends nothing");
+
+    await c.automations.create({
+      post_id: "1024",
+      trigger: { keywords: ["guide"] },
+      actions: { dm: { text: "Here is the guide 👇", button: { title: "Get the guide", url: "https://example.com/guide" } } },
+    });
+    assert.equal(last().method, "POST");
+    assert.deepEqual(JSON.parse(last().body).actions.dm, {
+      text: "Here is the guide 👇",
+      button: { title: "Get the guide", url: "https://example.com/guide" },
+    });
+
+    await c.automations.update("318", { actions: { dm: { text: "Here is the guide", button: null } } });
+    assert.equal(last().method, "PATCH");
+    assert.deepEqual(JSON.parse(last().body).actions.dm, { text: "Here is the guide", button: null });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -748,6 +849,7 @@ console.log("All smoke tests passed.");
 console.log("- ESM import OK, client + 11 resources expose all inventory methods, 108 ads parity methods (ads money calls not retried)");
 console.log("- posts.approve / reject send step_order only when given; step_changed keeps current_step_order");
 console.log("- An id stays inside one encoded path segment; an id of \"\", \".\" or \"..\" is refused before sending");
+console.log("- automations.results sends period and time_zone, listEvents sends filter and outcome not_sent, eventStory encodes both ids, dm.button (and null) pass through");
 console.log("- Webhook signature: accepts valid, rejects tampered/stale/wrong-secret/malformed; Previous header verifies with the old secret");
 console.log("- accounts.update sends only the given x_statistics keys (null kept); analytics.refreshPost retried after a 429 only; credits.get");
 console.log("- CJS require() OK (dual build works)");
