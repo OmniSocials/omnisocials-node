@@ -87,6 +87,10 @@ import type {
   AdAccountsResponse,
   AdCampaign,
   AdCapabilities,
+  AdCreativeList,
+  AdCreativeMakeResult,
+  AdCreativeTypes,
+  AdCreativeVersion,
   AdDraft,
   AdDraftDefaults,
   AdDraftParams,
@@ -106,7 +110,9 @@ import type {
   LaunchAdDraftParams,
   LaunchAdDraftResult,
   ListAdCampaignsParams,
+  ListAdCreativesParams,
   ListResponse,
+  MakeAdCreativesParams,
   UpdateAdCampaignParams,
 } from "../types.js";
 
@@ -214,6 +220,77 @@ export class AdDraftsResource {
       params,
       MONEY_CALL
     );
+  }
+}
+
+/**
+ * Ads > Creatives: ready-made ad types (Customer story, Comparison, One
+ * number, Offer, How-to and more), each with an example, and makes of 3
+ * versions of one type in the workspace's brand. A make costs credits; every
+ * made file also lands in the media Library, so `media.url` can go in an ad
+ * of `drafts.create()`.
+ */
+export class AdCreativesResource {
+  constructor(private readonly client: OmniSocials) {}
+
+  /**
+   * `GET /ads/creatives/types` - the ad types you can make, one example of
+   * each (the picture or video, where it runs, why it works, its hook).
+   * `makes` says per type what a make produces (picture, 6 second video or
+   * 4-card carousel, the ratio, whether the brief needs your facts),
+   * `briefs` a starting brief, `blocked` why a type cannot be made on this
+   * server right now (`null` = it can), `brand` the name, website and
+   * colours a make uses, `pricing` the cost of one make. Requires `ads:read`.
+   */
+  types(): Promise<ItemResponse<AdCreativeTypes>> {
+    return this.client.get("/ads/creatives/types");
+  }
+
+  /**
+   * `POST /ads/creatives` - make 3 versions of one ad type (`ad_type`, a key
+   * of `makes` in `types()`) from your `brief`, the brand kit and your
+   * recent posts. Answers at once (202) with the 3 versions in status
+   * `making`; read them with `list({ batch_id })` until each is `ready`
+   * (usually 10 to 30 seconds) or `failed` (its credit is given back).
+   * Facts are never made up: a name, a quote, a number, a price or a
+   * deadline only comes from your brief, the brand kit or your posts, else
+   * the version shows a [placeholder].
+   *
+   * COSTS CREDITS: 1 per version (3 per make) from the organisation's
+   * balance. `402 insufficient_credits` when it is too low, `429
+   * too_many_makes` after 20 makes in an hour per workspace, `503
+   * copy_not_configured` / `pictures_not_configured` / `queue_failed`
+   * (nothing charged). Not retried after a 5xx or a timeout, only after a
+   * 429: read `list({ batch_id })` or the newest page to see whether the
+   * make started. Requires `ads:write` and the `manage_ads` permission.
+   */
+  make(params: MakeAdCreativesParams): Promise<ItemResponse<AdCreativeMakeResult>> {
+    return this.client.post("/ads/creatives", params, MONEY_CALL);
+  }
+
+  /**
+   * `GET /ads/creatives` - the versions made in the workspace (by a person
+   * or through the API), newest first, 30 at a time (`limit` up to 60).
+   * `batch_id` gives the 3 versions of one make; `before` (the
+   * `next_before` of the page before) the next page. Requires `ads:read`.
+   */
+  list(params: ListAdCreativesParams = {}): Promise<ItemResponse<AdCreativeList>> {
+    return this.client.get("/ads/creatives", query(params));
+  }
+
+  /** `GET /ads/creatives/{id}` - one made version. Requires `ads:read`. */
+  get(creativeId: string): Promise<ItemResponse<AdCreativeVersion>> {
+    return this.client.get(`/ads/creatives/${encodeURIComponent(creativeId)}`);
+  }
+
+  /**
+   * `DELETE /ads/creatives/{id}` - take a version out of "Made by you". Its
+   * files stay in the media Library, and an ad that uses it keeps it. A
+   * version that is still `making` cannot be removed. Requires `ads:write`
+   * and the `manage_ads` permission.
+   */
+  delete(creativeId: string): Promise<ItemResponse<{ removed: boolean }>> {
+    return this.client.delete(`/ads/creatives/${encodeURIComponent(creativeId)}`);
   }
 }
 
@@ -1025,7 +1102,7 @@ export class AdGoogleResource {
     return this.client.get("/ads/google/recommendations", query(params));
   }
 
-  /** `GET /ads/google/keywords` - search keywords and negative keywords. Requires `ads:read`. */
+  /** `GET /ads/google/keywords` - search keywords and negative keywords. Also for a Microsoft Advertising ad account (the ad set id as the tree gives it, campaign-adgroup). Requires `ads:read`. */
   keywords(params: AdGoogleKeywordsParams): Promise<ItemResponse<{ keywords: AdsData[]; [key: string]: unknown }>> {
     return this.client.get("/ads/google/keywords", query(params));
   }
@@ -1050,7 +1127,7 @@ export class AdGoogleResource {
     return this.client.get("/ads/google/ad-schedule", query(params));
   }
 
-  /** `GET /ads/google/labels`. Requires `ads:read`. */
+  /** `GET /ads/google/labels`. Also for a Microsoft Advertising ad account. Requires `ads:read`. */
   labels(params: AdGoogleAccountParams): Promise<ItemResponse<{ labels: AdsData[]; [key: string]: unknown }>> {
     return this.client.get("/ads/google/labels", query(params));
   }
@@ -1064,6 +1141,8 @@ export class AdGoogleResource {
 export class AdsResource {
   /** "Create an ad" drafts. */
   readonly drafts: AdDraftsResource;
+  /** Ads > Creatives: ad types with an example each, and makes in your brand (costs credits). */
+  readonly creatives: AdCreativesResource;
   /** Campaigns, ad sets and ads of an ad account, also the ones made outside OmniSocials, and their import. */
   readonly objects: AdObjectsResource;
   /** The ads of an OmniSocials campaign. */
@@ -1107,6 +1186,7 @@ export class AdsResource {
 
   constructor(private readonly client: OmniSocials) {
     this.drafts = new AdDraftsResource(client);
+    this.creatives = new AdCreativesResource(client);
     this.objects = new AdObjectsResource(client);
     this.campaignAds = new AdCampaignAdsResource(client);
     this.comments = new AdCommentsResource(client);
@@ -1307,8 +1387,9 @@ export class AdsResource {
   /**
    * `GET /ads/overview` - accounts, campaigns per status and the totals.
    * `totals.spend` is `null` when the campaigns use more than one currency:
-   * read `totals_by_currency` then (spend is never added across
-   * currencies). Requires `ads:read`.
+   * read `totals_by_currency` then (one row per currency, as reported), or
+   * `totals_converted` for the spend of every currency in
+   * `display_currency` (at the ECB rate of each day). Requires `ads:read`.
    */
   overview(): Promise<ItemResponse<AdsOverview>> {
     return this.client.get("/ads/overview");

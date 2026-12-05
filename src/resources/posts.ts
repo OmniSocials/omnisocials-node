@@ -73,11 +73,12 @@ export class PostsResource {
    * uncropped (`action` is `cropped`, `kept` or `crop_failed`); `media_fit`
    * on the params steers it per channel.
    *
-   * A top-level body field the endpoint does not read is no error, but the
-   * `warnings` array then starts with an `ignored_fields` entry whose
-   * `fields` lists them (e.g. `["platforms"]`); nothing under them was
-   * saved. Channel options go at the top level (`linkedin: { first_comment }`),
-   * not under `platforms`.
+   * A body field or channel option the endpoint does not read is no error,
+   * but the `warnings` array then starts with an `ignored_fields` entry whose
+   * `fields` lists them (e.g. `["publish_now"]` on an update, or
+   * `["linkedin.firstComment"]`); nothing under them was saved. Channel
+   * options go at the top level (`linkedin: { first_comment }`); the API also
+   * reads them under `platforms`.
    *
    * `comment_dm_automation` binds a comment-to-DM automation to the post
    * (Instagram or Facebook must be in `channels`; `platforms` picks the

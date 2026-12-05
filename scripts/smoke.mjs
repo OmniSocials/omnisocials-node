@@ -75,6 +75,10 @@ assert.equal(typeof client.health, "function", "client.health missing");
 for (const method of ["defaults", "create", "get", "update", "delete", "attachAccount", "launch"]) {
   assert.equal(typeof client.ads.drafts[method], "function", `client.ads.drafts.${method} is not a function`);
 }
+// Ads > Creatives (adsCreatives.js): one method per route.
+for (const method of ["types", "make", "list", "get", "delete"]) {
+  assert.equal(typeof client.ads.creatives[method], "function", `client.ads.creatives.${method} is not a function`);
+}
 // POST /ads/campaigns is gone (campaigns without ads could never start).
 assert.equal(client.ads.create, undefined, "client.ads.create was removed");
 
@@ -166,6 +170,14 @@ assert.equal(adsMethodCount, 108, "every route of adsParity.js has one method");
     await assert.rejects(money.ads.drafts.update("g-1", { objective: "traffic", platforms: ["meta"], budget: { amount: 10, currency: "EUR" }, targeting: { countries: ["NL"] }, ads: [] }));
     assert.equal(calls[0].method, "PUT");
 
+    // A make of ad creatives costs credits: sent once after a 502.
+    calls.length = 0;
+    await assert.rejects(money.ads.creatives.make({ ad_type: "testimonial", brief: "Quote: fast setup. Name: Sanne." }));
+    assert.equal(calls.length, 1, "ads.creatives.make must not be retried after a 502");
+    assert.equal(calls[0].method, "POST");
+    assert.match(calls[0].url, /\/ads\/creatives$/);
+    assert.deepEqual(JSON.parse(calls[0].body), { ad_type: "testimonial", brief: "Quote: fast setup. Name: Sanne." });
+
     calls.length = 0;
     const fast = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 1, timeout: 1000 });
     const origBackoff = fast.backoffMs;
@@ -185,7 +197,76 @@ assert.equal(adsMethodCount, 108, "every route of adsParity.js has one method");
     await assert.rejects(fast.ads.media.delete("v 9", { ad_account_id: 3, type: "video" }));
     assert.match(calls[0].url, /\/ads\/media\/v%209\?ad_account_id=3&type=video$/);
     assert.equal(calls[0].body, undefined);
+
+    // Ad creatives: the reads are retried after a 502, the make is not.
+    calls.length = 0;
+    await assert.rejects(fast.ads.creatives.list({ batch_id: "b-1", limit: 3, before: "2026-12-01T10:00:00.000Z" }));
+    assert.equal(calls.length, 2, "ads.creatives.list is retried after a 502");
+    assert.equal(calls[0].method, "GET");
+    assert.match(calls[0].url, /\/ads\/creatives\?batch_id=b-1&limit=3&before=2026-12-01T10%3A00%3A00\.000Z$/);
+    calls.length = 0;
+    await assert.rejects(fast.ads.creatives.list());
+    assert.match(calls[0].url, /\/ads\/creatives$/);
+    calls.length = 0;
+    await assert.rejects(fast.ads.creatives.types());
+    assert.equal(calls.length, 2, "ads.creatives.types is retried after a 502");
+    assert.match(calls[0].url, /\/ads\/creatives\/types$/);
+    calls.length = 0;
+    await assert.rejects(fast.ads.creatives.get("c 1/x"));
+    assert.match(calls[0].url, /\/ads\/creatives\/c%201%2Fx$/);
+    calls.length = 0;
+    await assert.rejects(fast.ads.creatives.delete("c-1"));
+    assert.equal(calls[0].method, "DELETE");
+    assert.match(calls[0].url, /\/ads\/creatives\/c-1$/);
+    assert.equal(calls[0].body, undefined);
+    calls.length = 0;
+    await assert.rejects(fast.ads.creatives.make({ ad_type: "offer" }));
+    assert.equal(calls.length, 1, "ads.creatives.make is sent once after a 502");
     fast.backoffMs = origBackoff;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Ad creatives: the 202 of a make, and a 429 is retried ────────────────────
+// A make costs credits, so only a 429 (nothing was made) is sent again.
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  let answers = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: new URL(String(url)), method: init.method, body: init.body });
+    const [status, payload] = answers.shift() ?? [200, { data: {} }];
+    return new Response(JSON.stringify(payload), {
+      status,
+      headers: { "content-type": "application/json", "retry-after": "0" },
+    });
+  };
+  const version = {
+    id: "c-1", batch_id: "b-1", version: 1, ad_type: "testimonial", type_name: "Customer story",
+    example_id: null, status: "making", asset: "image", media: null, ad_text: null,
+    brief: "Quote: fast setup.", error: null, credits: 1, source: "api", created_at: "2026-12-01T10:00:00.000Z",
+  };
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 2 });
+    c.backoffMs = () => 0;
+    answers = [
+      [429, { error: { code: "rate_limit_exceeded", message: "slow down" } }],
+      [202, { data: { batch_id: "b-1", credits_used: 3, creatives: [version] } }],
+    ];
+    const made = await c.ads.creatives.make({ ad_type: "testimonial", brief: "Quote: fast setup.", example_id: "ex-1" });
+    assert.equal(calls.length, 2, "ads.creatives.make is retried after a 429");
+    assert.deepEqual(JSON.parse(calls[1].body), { ad_type: "testimonial", brief: "Quote: fast setup.", example_id: "ex-1" });
+    assert.equal(made.data.batch_id, "b-1");
+    assert.equal(made.data.credits_used, 3);
+    assert.equal(made.data.creatives[0].status, "making");
+
+    calls.length = 0;
+    answers = [[200, { data: { removed: true } }]];
+    const removed = await c.ads.creatives.delete("c-1");
+    assert.equal(calls[0].method, "DELETE");
+    assert.equal(calls[0].url.pathname, "/v1/ads/creatives/c-1");
+    assert.equal(removed.data.removed, true);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -219,6 +300,8 @@ assert.equal(adsMethodCount, 108, "every route of adsParity.js has one method");
         () => c.webhooks.rotateSecret(bad),
         () => c.inbox.markRead(bad),
         () => c.ads.get(bad),
+        () => c.ads.creatives.get(bad),
+        () => c.ads.creatives.delete(bad),
       ]) {
         await assert.rejects(call(), OmniSocialsError, `an id of ${JSON.stringify(bad)} is refused`);
       }
@@ -322,6 +405,14 @@ assert.equal(rl.status, 429);
     await tagged.analytics.overview({ period: "30d", tag: "Question" });
     assert.equal(last().url.pathname, "/v1/analytics/overview");
     assert.equal(last().url.searchParams.get("tag"), "Question");
+    assert.equal(last().url.searchParams.has("timezone"), false);
+    assert.equal(last().url.searchParams.has("include_outside_posts"), false);
+
+    // timezone and include_outside_posts (2026-12-05): sent as given, false kept.
+    await tagged.analytics.overview({ period: "7d", timezone: "Europe/Amsterdam", include_outside_posts: false });
+    assert.equal(last().url.searchParams.get("period"), "7d");
+    assert.equal(last().url.searchParams.get("timezone"), "Europe/Amsterdam");
+    assert.equal(last().url.searchParams.get("include_outside_posts"), "false");
 
     await tagged.posts.update("1024", { tags: null });
     assert.equal(last().method, "PATCH");
@@ -335,6 +426,54 @@ assert.equal(rl.status, 429);
 
     await tagged.posts.create({ content: "Hi", channels: ["instagram"], tags: ["Question"] });
     assert.deepEqual(JSON.parse(last().body).tags, ["Question"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── One post's numbers: the post page's totals and checks (2026-12-05) ──────
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  const numbers = { views: 1000, likes: 52, comments: 5, shares: 3, engagements: 60, engagement_rate: 6 };
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: new URL(String(url)), method: init.method });
+    return new Response(
+      JSON.stringify({
+        data: {
+          post_id: "42",
+          platforms: { instagram: { platform: "instagram", platform_post_id: "ig1", metrics: { views: 1000 }, thread_parts: 1, collected_at: "2026-12-02T09:00:00Z" } },
+          post: {
+            id: "42", type: "reel", text: "Five layouts for a calm feed", picture: null, video: true, video_url: "https://cdn.example.com/v.mp4",
+            channels: ["instagram"], published_at: "2026-12-01T09:00:00.000Z", app_url: "https://app.omnisocials.com/posts/42", post_urls: {},
+          },
+          totals: numbers,
+          platform_totals: { instagram: numbers },
+          blocked_platforms: [],
+          checks: 2,
+          last_checked_at: "2026-12-02T09:00:00.000Z",
+          series: [
+            { checked_at: "2026-12-01T11:00:00.000Z", views: 800, likes: 42, comments: 4, shares: 0, engagements: 46, engagement_rate: 5.75, platforms: { instagram: { views: 800, likes: 42, comments: 4, shares: 0, engagements: 46 } } },
+            { checked_at: "2026-12-02T09:00:00.000Z", ...numbers, platforms: { instagram: { views: 1000, likes: 52, comments: 5, shares: 3, engagements: 60 } } },
+          ],
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 0 });
+    /** @type {import("../dist/esm/index.js").PostAnalytics} */
+    const { data } = await c.analytics.post("42");
+    assert.equal(calls[0].method, "GET");
+    assert.equal(calls[0].url.pathname, "/v1/analytics/posts/42");
+    assert.equal(data.post.text, "Five layouts for a calm feed");
+    assert.equal(data.totals.views, 1000);
+    assert.equal(data.platform_totals.instagram.engagement_rate, 6);
+    assert.equal(data.checks, 2);
+    assert.equal(data.series.length, 2);
+    assert.deepEqual({ ...data.series[1], checked_at: undefined, platforms: undefined }, { ...data.totals, checked_at: undefined, platforms: undefined });
+    assert.equal(data.series[0].platforms.instagram.views, 800);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -847,6 +986,7 @@ assert.equal(cjsVerified.id, eventObject.id);
 
 console.log("All smoke tests passed.");
 console.log("- ESM import OK, client + 11 resources expose all inventory methods, 108 ads parity methods (ads money calls not retried)");
+console.log("- ads.creatives: types, list (query), get and delete (encoded id); make is retried after a 429 only");
 console.log("- posts.approve / reject send step_order only when given; step_changed keeps current_step_order");
 console.log("- An id stays inside one encoded path segment; an id of \"\", \".\" or \"..\" is refused before sending");
 console.log("- automations.results sends period and time_zone, listEvents sends filter and outcome not_sent, eventStory encodes both ids, dm.button (and null) pass through");

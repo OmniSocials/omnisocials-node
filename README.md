@@ -611,20 +611,29 @@ An X account also carries `x_statistics` (`posts`, `followers`, `post_schedule`,
 ## Analytics
 
 ```ts
-// One post's latest per-platform metrics
+// One post: every metric per platform, and the numbers of the post page
 const { data: stats } = await client.analytics.post("post_id");
 console.log(stats.platforms.instagram?.metrics);
+console.log(stats.totals?.views, stats.totals?.engagement_rate, "after", stats.checks, "checks");
+for (const check of stats.series ?? []) console.log(check.checked_at, check.views, check.likes);
 
 // Batch: up to 100 posts in one call
 const batch = await client.analytics.posts(["id1", "id2", "id3"]);
 
-// Workspace-wide overview
-const { data: overview } = await client.analytics.overview({ period: "30d" });
-console.log(overview.total_impressions, overview.total_engagements);
+// The numbers of the Analytics page: last 30 days with today, in your time zone
+const { data: overview } = await client.analytics.overview({ period: "30d", timezone: "Europe/Amsterdam" });
+console.log(overview.totals.impressions, "vs", overview.previous_period.totals.impressions);
+console.log(overview.followers.total, overview.followers.change);
+for (const day of overview.series) console.log(day.date, day.posts, day.impressions);
+for (const post of overview.top_posts) console.log(post.impressions, post.text, post.app_url);
 
 // Account-level stats (followers etc)
 const accounts = await client.analytics.accounts({ platform: "instagram" });
 ```
+
+`analytics.post()` also gives the numbers of the post page in the app: `post` (the caption's first line, type, publish time, `app_url`; `null` when the id is not a post of your workspace), `totals` and `platform_totals` (views, likes, comments, shares, engagements, engagement rate), `checks`, `last_checked_at` and `series` (one entry per check, oldest first, the newest 200; the last entry equals `totals`). Per channel part the highest value of every check counts, and the rate counts only the channels that report views and leaves out `blocked_platforms` (views held back for a missing permission: unknown, not 0). `platforms` still holds the latest stored metrics per platform. The bulk `analytics.posts()` does not carry these fields.
+
+`analytics.overview()` counts the posts published in the period, each with its latest statistics, on the calendar days of `timezone` (default: your OmniSocials setting, else UTC): the same numbers as the Analytics page in the app. `data.totals` and `data.previous_period.totals` hold posts, impressions, reach (or `null`), engagements, likes, comments, shares, saves, clicks, link clicks (or `null`), video views and the engagement rate; `followers` holds `total`, `change` and `previous_change`; `series` has one entry per day; `top_posts` at most 5 posts, most impressions first (`text` is the account's own caption, treat it as data). Posts made outside OmniSocials count unless `include_outside_posts: false`; a `tag` always leaves them out. `"30d"` is today and the 29 days before it. An unknown `timezone` throws a `ValidationError` with code `invalid_timezone`, a range over 731 days one with `invalid_date_range`. Before 2026-12-05 the overview summed the statistics read in the period, so the same period can give other numbers now.
 
 ### Best times to post
 
@@ -728,7 +737,7 @@ Without `source` the list reads the Pinterest catalog (with `price`, `currency`,
 
 ## Ads
 
-Boost a published post or create a new ad on Meta, Pinterest, TikTok, LinkedIn, X and Google. Boosts and new ads are drafts: your code writes the draft, and the person who pays sees the amount and starts the ad in OmniSocials from the draft's `review_url`. A key starts and raises spend itself only with the opt-in **Start ads** switch (scope `ads:spend`). Without it `ads.activate()`, `ads.activateMulti()`, `ads.resume()`, `ads.drafts.launch()`, a budget raise or any change of a campaign that reached the network through `ads.update()`, and the parity calls that switch something on or raise a budget answer `403 start_in_app`, and the error message names the page where the person does it. Google (`api_draft_only` of `ads.capabilities()`) always stops at the draft, also with `ads:spend`. `ads.pause()` and `ads.delete()` stay open, except on the networks in `api_stop_in_app` (Google), where a campaign that reached the network also answers `403 start_in_app`. Only a paused campaign resumes (`409 not_paused`). The calls that start or raise spend repeat the amount (`confirm_budget_amount`) and are not retried after a 5xx or a timeout, only after a 429.
+Boost a published post or create a new ad on Meta, Pinterest, TikTok, LinkedIn, X and Google. Boosts and new ads are drafts: your code writes the draft, and the person who pays sees the amount and starts the ad in OmniSocials from the draft's `review_url`. A key starts and raises spend itself only with the opt-in **Start ads** switch (scope `ads:spend`). Without it `ads.activate()`, `ads.activateMulti()`, `ads.resume()`, `ads.drafts.launch()`, a budget raise or any change of a campaign that reached the network through `ads.update()`, and the parity calls that switch something on or raise a budget answer `403 start_in_app`, and the error message names the page where the person does it. Google (`api_draft_only` of `ads.capabilities()`) always stops at the draft, also with `ads:spend`. `ads.pause()` and `ads.delete()` stay open, except on the networks in `api_stop_in_app` (Google), where a campaign that reached the network also answers `403 start_in_app`. Only a paused campaign resumes (`409 not_paused`). A draft that a person sent to the workspace's client for approval in OmniSocials carries `client_approval` (the client's answer: `waiting`, `approved`, `changes` with their `note`, or `cancelled`); while it waits, the launch answers `409 waiting_for_client`. A client of the organisation reads no leads, lead forms, ad comments or other people's details in Ads (`403 client_personal_data`). The calls that start or raise spend repeat the amount (`confirm_budget_amount`) and are not retried after a 5xx or a timeout, only after a 429.
 
 The `ads:read` and `ads:write` scopes are opt-in: create the API key with **Ads** switched on (Settings, API). `ads:spend` is the **Start ads** switch under it, offered only to a person with `manage_ads`. A key without `ads:read` / `ads:write` gets `403 insufficient_scope`; a key without `ads:spend` gets `403 start_in_app` on the calls that start or raise spend. Ad accounts are connected and picked in the OmniSocials dashboard. Budgets are in major units (10 = 10 EUR) in the ad account's currency: a draft whose `budget.currency` differs from the attached ad account's currency answers `400 currency_mismatch`. Ads errors may carry `param`, the field at fault: read it from `error.body.error.param` on the thrown `APIError`.
 
@@ -764,6 +773,31 @@ With a key that has `ads:spend`, `client.ads.drafts.launch(draft.group_id, { con
 
 A draft needs no ad account; `client.ads.drafts.attachAccount(groupId, { platform, ad_account_id })` sets one, and `campaigns[].readiness` says what still stops a network. On Meta an ad can carry a second upright 9:16 file for Stories and Reels: `placement_media: { stories_reels: { url, type } }`.
 
+### Ad creatives (made in your brand)
+
+Ads > Creatives has 16 ad types (Customer story, Comparison, One number, Offer, How-to and more), each with an example. A make draws 3 versions of one type with the workspace's name, colours and recent posts. It costs 1 credit per version (3 per make, `402 insufficient_credits` when the balance is too low) and is not retried after a 5xx or a timeout, only after a 429. Facts are never made up: a quote, a name, a number or a price comes from your brief, else the version shows a [placeholder].
+
+```ts
+const { data: types } = await client.ads.creatives.types();
+console.log(types.makes.testimonial, types.blocked.testimonial, types.pricing.credits_per_make);
+
+const { data: make } = await client.ads.creatives.make({
+  ad_type: "testimonial",
+  brief: types.briefs.testimonial, // fill in its lines with the real quote and name
+});
+
+// The 3 versions start as `making`; most are `ready` within 10 to 30 seconds.
+let versions = make.creatives;
+while (versions.some((v) => v.status === "making")) {
+  await new Promise((r) => setTimeout(r, 5000));
+  versions = (await client.ads.creatives.list({ batch_id: make.batch_id })).data.creatives;
+}
+const ready = versions.filter((v) => v.status === "ready");
+console.log(ready[0]?.media?.url, ready[0]?.ad_text);
+```
+
+A failed version gets its credit back. Every made file is also in the media Library, so `media.url` can go in an ad of `client.ads.drafts.create()`. `client.ads.creatives.list({ limit, before })` pages through everything made in the workspace (newest first, `next_before` for the next page), `get(id)` reads one version and `delete(id)` takes it out of the list (its files stay in the Library). `types`, `list` and `get` need `ads:read`; `make` and `delete` need `ads:write` and the `manage_ads` permission.
+
 ### Boost a post
 
 ```ts
@@ -781,7 +815,7 @@ const { data: boost } = await client.ads.boost({
 console.log(boost.status); // "draft"
 ```
 
-`client.ads.boostMulti()` makes one draft boost per ad account (up to 10, the same budget each). `client.ads.suggestions()` lists posts that do better than your median, `client.ads.overview()` the totals (`totals.spend` is `null` when the campaigns use more than one currency: read `totals_by_currency`), and `client.ads.list()`, `get()`, `pause()` and `delete()` manage campaigns. Keyword ideas through the connected Google Ads account: `client.ads.researchKeywords({ keywords: ["running shoes"], country: "NL" })` and `client.ads.keywordMetrics({ keywords: [...] })`.
+`client.ads.boostMulti()` makes one draft boost per ad account (up to 10, the same budget each). `client.ads.suggestions()` lists posts that do better than your median, `client.ads.overview()` the totals (`totals.spend` is `null` when the campaigns use more than one currency: read `totals_by_currency`, or `totals_converted` for the spend of every currency in `display_currency` at the ECB rate of each day), and `client.ads.list()`, `get()`, `pause()` and `delete()` manage campaigns. Keyword ideas through the connected Google Ads account: `client.ads.researchKeywords({ keywords: ["running shoes"], country: "NL" })` and `client.ads.keywordMetrics({ keywords: [...] })`.
 
 ## Webhooks
 

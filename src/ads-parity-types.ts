@@ -148,6 +148,22 @@ export interface AdNetworkSettings {
     search?: Record<string, unknown>;
     performance_max?: Record<string, unknown>;
   };
+  /**
+   * Microsoft: `audience` (default, picture ads on MSN, Outlook and Edge) or
+   * `search` (keywords and responsive search ads on Bing search results;
+   * goal `traffic`, `lowest_cost` only, places as the only targeting).
+   */
+  microsoft?: {
+    kind?: "audience" | "search";
+    search?: {
+      /** 1 to 200, each at most 100 characters; `match` defaults to `broad`. */
+      keywords?: { text: string; match?: "broad" | "phrase" | "exact" }[];
+      /** At most 200 on the campaign; `match` defaults to `phrase` (no broad negatives on Microsoft). */
+      negative_keywords?: { text: string; match?: "phrase" | "exact" }[];
+      /** Also show the ads on Microsoft's search partner sites (default `false`). */
+      search_partners?: boolean;
+    };
+  };
   meta?: { budget_level?: "ad_set" | "campaign" };
   [key: string]: unknown;
 }
@@ -190,6 +206,29 @@ export interface AdNetworkAdFields {
     };
     [key: string]: unknown;
   };
+  /** Ads in ChatGPT: when the ad is useful (not exact keywords; 500 characters each). */
+  openai?: { context_hints?: string[]; [key: string]: unknown };
+  /**
+   * Microsoft Advertising: the business name every Audience ad shows (25
+   * characters, required there), an optional long headline (90) and an
+   * optional square logo (128 px or more); a Search campaign's text ad
+   * (`settings.microsoft.kind` `search`, at most 3 per campaign).
+   */
+  microsoft?: {
+    business_name?: string;
+    long_headline?: string;
+    logo?: { url: string; width?: number; height?: number };
+    /** 3 to 15 headlines of 30, 2 to 4 descriptions of 90, `path1` / `path2` of 15 (no `/`). */
+    responsive_search_ad?: {
+      headlines?: string[];
+      descriptions?: string[];
+      path1?: string;
+      path2?: string;
+      final_url?: string;
+      [key: string]: unknown;
+    };
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }
 
@@ -198,7 +237,11 @@ export interface AdNetworkAdFields {
 /** One campaign, ad set or ad as the network has it. */
 export interface AdTreeNode {
   level: AdObjectLevel;
-  /** The network's own id. */
+  /**
+   * The network's own id. Microsoft ad sets and ads are
+   * `"<campaign>-<ad group>"` and `"<campaign>-<ad group>-<ad>"`: pass them
+   * on as they are (the SDK encodes the `/` in a path).
+   */
   external_id: string;
   name: string;
   status: AdObjectStatus | (string & {});
@@ -209,8 +252,12 @@ export interface AdTreeNode {
   metrics: AdMetrics | null;
   /** Ads only. */
   review?: { status: string; reasons: string[] };
-  /** Ads only. */
-  creative?: { title?: string; body?: string; thumbnail_url?: string; link?: string; [key: string]: unknown };
+  /** Ads only (ChatGPT also `type`). */
+  creative?: { title?: string; body?: string; thumbnail_url?: string; link?: string; type?: string | null; [key: string]: unknown };
+  /** ChatGPT (openai): what keeps the object from running, as OpenAI reports it. */
+  serving_issues?: { code: string; message: string | null }[];
+  /** ChatGPT (openai) campaigns: countries, locations, platforms (`null` = every platform) and audiences. */
+  targeting?: Record<string, unknown>;
   /** `external` = made outside OmniSocials (campaigns). */
   source?: "omnisocials" | "external";
   /** The OmniSocials campaign id when `source` is `omnisocials`. */
@@ -481,7 +528,9 @@ export interface UpdateAdAudienceParams {
  * them and hashes them with SHA-256 before they leave (SHA-256 hex passes as
  * it is) and stores nothing. At most 10,000 rows per call. `schema` keys:
  * email, phone (with the country code), first_name, last_name, city, state,
- * zip, country, external_id, dob_year, gender, maid.
+ * zip, country, external_id, dob_year, gender, maid. Reddit matches email
+ * and maid only; ChatGPT (openai) email, phone and maid (other columns are
+ * left out), and its answer carries `session_id`.
  */
 export interface AdAudienceMembersParams {
   ad_account_id: number | string;
@@ -502,6 +551,10 @@ export interface AdAudience {
   kind?: string;
   size_lower?: number | null;
   size_upper?: number | null;
+  /** ChatGPT (openai): OpenAI's matched size bucket, e.g. `"1m_5m"`. */
+  size_range?: string | null;
+  /** ChatGPT (openai): the revision of the audience's members. */
+  membership_revision?: number | string | null;
   [key: string]: unknown;
 }
 

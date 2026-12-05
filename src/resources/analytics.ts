@@ -51,11 +51,15 @@ export class AnalyticsResource {
   }
 
   /**
-   * `GET /analytics/overview` - workspace-wide totals for a period. The
-   * response also carries `current_date` (a sibling of `data`), the server's
-   * current date, useful for grounding relative date calculations. `tag`
-   * narrows the post numbers to the posts with that tag (account numbers
-   * stay those of the whole account).
+   * `GET /analytics/overview` - the numbers of the Analytics page in the app
+   * for a period: the posts published in it, each with its latest statistics,
+   * on the calendar days of `timezone`. `data` holds the totals, the same
+   * totals for the period before (`previous_period`), the `followers`, one
+   * `series` entry per day and the `top_posts`. The response also carries
+   * the resolved `start_date` / `end_date` and `current_date` (siblings of
+   * `data`). `tag` narrows the post numbers to the posts with that tag
+   * (account numbers stay those of the whole account). Posts made outside
+   * OmniSocials count unless `include_outside_posts: false`.
    */
   overview(
     params: AnalyticsOverviewParams = {}
@@ -65,6 +69,8 @@ export class AnalyticsResource {
       start_date: params.start_date,
       end_date: params.end_date,
       tag: Array.isArray(params.tag) ? params.tag.join(",") : params.tag,
+      timezone: params.timezone,
+      include_outside_posts: params.include_outside_posts,
     });
   }
 
