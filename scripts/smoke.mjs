@@ -49,6 +49,8 @@ const surface = {
   media: ["list", "get", "upload", "uploadFromUrl", "uploadFromBase64", "createUploadUrl", "check", "update", "delete"],
   folders: ["list", "create", "update", "delete"],
   hashtagSets: ["list", "get", "create", "update", "delete"],
+  savedTexts: ["list", "get", "create", "update", "delete"],
+  calendarNotes: ["list", "get", "create", "update", "delete"],
   tags: ["list", "create", "update", "delete", "apply"],
   accounts: ["list", "get", "update"],
   analytics: ["post", "posts", "refreshPost", "overview", "accounts", "bestTimes", "tags"],
@@ -56,7 +58,7 @@ const surface = {
   locations: ["search", "validate"],
   pinterest: ["listProducts", "validateProduct"],
   automations: ["list", "get", "create", "update", "delete", "listEvents", "results", "eventStory"],
-  ads: ["listAccounts", "capabilities", "list", "get", "boost", "boostMulti", "update", "activate", "activateMulti", "pause", "resume", "delete", "overview", "suggestions", "researchKeywords", "keywordMetrics"],
+  ads: ["listAccounts", "capabilities", "list", "get", "boost", "boostMulti", "update", "activate", "activateMulti", "pause", "resume", "delete", "overview", "suggestions", "researchKeywords", "keywordMetrics", "secondChance"],
   webhooks: ["list", "get", "create", "update", "delete", "rotateSecret"],
   limits: ["list"],
   featureRequests: ["create", "list", "get"],
@@ -91,7 +93,7 @@ const adsSurface = {
   audiences: ["list", "create", "get", "update", "delete", "addMembers", "removeMembers", "addCompanies"],
   leadForms: ["list", "create", "get", "update", "delete", "sendTestLead"],
   leads: ["list", "counts", "update"],
-  conversions: ["destinations", "goals", "createCustom", "sendEvents"],
+  conversions: ["destinations", "goals", "createCustom", "sendEvents", "sendRouted", "listRoutes", "setRoute", "deleteRoute", "log"],
   insights: ["query", "campaign", "ad", "timeline", "performance", "alerts"],
   reports: ["list", "start", "get"],
   rules: ["list", "create", "templates", "preview", "activity", "undo", "get", "update", "delete", "previewSaved", "runs"],
@@ -117,7 +119,7 @@ for (const method of ["bulkStatus", "duplicate"]) {
   assert.equal(typeof client.ads[method], "function", `client.ads.${method} is not a function`);
   adsMethodCount += 1;
 }
-assert.equal(adsMethodCount, 108, "every route of adsParity.js has one method");
+assert.equal(adsMethodCount, 113, "every route of adsParity.js has one method");
 
 // ─── Ads money calls are never sent twice ─────────────────────────────────────
 // A launch or activation that answered 5xx may have started spend, so it is
@@ -267,6 +269,69 @@ assert.equal(adsMethodCount, 108, "every route of adsParity.js has one method");
     assert.equal(calls[0].method, "DELETE");
     assert.equal(calls[0].url.pathname, "/v1/ads/creatives/c-1");
     assert.equal(removed.data.removed, true);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Conversions: one call, every network (2026-12-10) ────────────────────────
+// sendRouted carries no ad account or destination; the routes and the log are
+// plain passthroughs of adsParity.js.
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: new URL(String(url)), method: init.method, body: init.body });
+    return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 0 });
+    const conv = c.ads.conversions;
+    await conv.sendRouted({ events: [{ event_name: "Purchase", event_id: "o-1", user: { email: "buyer@example.com" } }] });
+    assert.equal(calls[0].method, "POST");
+    assert.equal(calls[0].url.pathname, "/v1/ads/conversions/send");
+    assert.deepEqual(JSON.parse(calls[0].body), { events: [{ event_name: "Purchase", event_id: "o-1", user: { email: "buyer@example.com" } }] });
+    await conv.sendRouted({ events: [{ event_name: "Purchase" }], test: true });
+    assert.equal(JSON.parse(calls[1].body).test, true, "ads.conversions.sendRouted sends test");
+    await conv.listRoutes();
+    assert.equal(`${calls[2].method} ${calls[2].url.pathname}${calls[2].url.search}`, "GET /v1/ads/conversions/routes");
+    await conv.setRoute({ event_name: "Purchase", ad_account_id: 12, destination_id: "px1", network_event: "CompletePayment" });
+    assert.equal(`${calls[3].method} ${calls[3].url.pathname}`, "PUT /v1/ads/conversions/routes");
+    assert.deepEqual(JSON.parse(calls[3].body), { event_name: "Purchase", ad_account_id: 12, destination_id: "px1", network_event: "CompletePayment" });
+    await conv.deleteRoute(42);
+    assert.equal(`${calls[4].method} ${calls[4].url.pathname}`, "DELETE /v1/ads/conversions/routes/42");
+    await conv.log({ limit: 20, before: 900 });
+    assert.equal(`${calls[5].method} ${calls[5].url.pathname}${calls[5].url.search}`, "GET /v1/ads/conversions/log?limit=20&before=900");
+    await conv.log();
+    assert.equal(`${calls[6].url.pathname}${calls[6].url.search}`, "/v1/ads/conversions/log");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Second chance: copies of ads with little spend in a new draft (2026-12-10) ─
+// A plain passthrough of POST /ads/campaigns/{id}/second-chance; the draft
+// answer is returned as sent.
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: new URL(String(url)), method: init.method, body: init.body });
+    return new Response(
+      JSON.stringify({ data: { group_id: "g-2", status: "draft", second_chance: { from_campaign_id: "7", from_name: "Spring", ad_count: 2, keep_engagement: true, originals_paused_at: null }, review_url: "https://app.omnisocials.com/ads/create?group=g-2" } }),
+      { status: 201, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 0 });
+    const res = await c.ads.secondChance(7, { ad_ids: [812, 815], daily_amount: 10, keep_engagement: true });
+    assert.equal(`${calls[0].method} ${calls[0].url.pathname}`, "POST /v1/ads/campaigns/7/second-chance");
+    assert.deepEqual(JSON.parse(calls[0].body), { ad_ids: [812, 815], daily_amount: 10, keep_engagement: true });
+    assert.equal(res.data.second_chance.ad_count, 2);
+    assert.equal(res.data.review_url, "https://app.omnisocials.com/ads/create?group=g-2");
+    await c.ads.secondChance("7", { ad_ids: [812], daily_amount: 12.5, start_at: "2026-12-12T08:00:00Z", duration_days: 7 });
+    assert.equal(calls[1].url.pathname, "/v1/ads/campaigns/7/second-chance");
+    assert.deepEqual(JSON.parse(calls[1].body), { ad_ids: [812], daily_amount: 12.5, start_at: "2026-12-12T08:00:00Z", duration_days: 7 });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -426,6 +491,217 @@ assert.equal(rl.status, 429);
 
     await tagged.posts.create({ content: "Hi", channels: ["instagram"], tags: ["Question"] });
     assert.deepEqual(JSON.parse(last().body).tags, ["Question"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Saved texts: method, path, query, body and the parsed answer (2026-12-09) ─
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  const saved = {
+    id: "12",
+    kind: "dm",
+    name: "Guide DM",
+    text: "Here's the guide\nTap the button below.",
+    button: { title: "Get the guide", url: "https://example.com/guide" },
+    created_at: "2026-12-09T10:00:00.000Z",
+    updated_at: "2026-12-09T10:00:00.000Z",
+  };
+  globalThis.fetch = async (url, init) => {
+    const call = { url: new URL(String(url)), method: init.method, body: init.body };
+    calls.push(call);
+    if (call.method === "DELETE") return new Response(null, { status: 204 });
+    const isList = call.method === "GET" && call.url.pathname === "/v1/saved-texts";
+    const data = call.method === "PATCH" && JSON.parse(call.body).button === null ? { ...saved, button: null } : saved;
+    return new Response(JSON.stringify({ data: isList ? [data] : data }), {
+      status: call.method === "POST" ? 201 : 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const st = new OmniSocials({ apiKey: "omsk_live_smoke_fake", maxRetries: 0 });
+    const last = () => calls[calls.length - 1];
+
+    const all = await st.savedTexts.list();
+    assert.equal(last().method, "GET");
+    assert.equal(last().url.pathname, "/v1/saved-texts");
+    assert.equal(last().url.search, "", "list without kind sends no query");
+    assert.deepEqual(all.data, [saved]);
+
+    await st.savedTexts.list({ kind: "first_comment" });
+    assert.equal(last().url.searchParams.get("kind"), "first_comment");
+
+    const one = await st.savedTexts.get("12");
+    assert.equal(last().method, "GET");
+    assert.equal(last().url.pathname, "/v1/saved-texts/12");
+    assert.equal(one.data.button.url, "https://example.com/guide");
+
+    const created = await st.savedTexts.create({
+      kind: "dm",
+      name: "Guide DM",
+      text: "Here's the guide\nTap the button below.",
+      button: { title: "Get the guide", url: "https://example.com/guide" },
+    });
+    assert.equal(last().method, "POST");
+    assert.equal(last().url.pathname, "/v1/saved-texts");
+    assert.deepEqual(JSON.parse(last().body), {
+      kind: "dm",
+      name: "Guide DM",
+      text: "Here's the guide\nTap the button below.",
+      button: { title: "Get the guide", url: "https://example.com/guide" },
+    });
+    assert.equal(created.data.id, "12");
+    assert.equal(created.data.kind, "dm");
+
+    await st.savedTexts.update("12", { name: "Guide" });
+    assert.equal(last().method, "PATCH");
+    assert.equal(last().url.pathname, "/v1/saved-texts/12");
+    assert.deepEqual(JSON.parse(last().body), { name: "Guide" }, "update sends only the given keys");
+
+    const cleared = await st.savedTexts.update("12", { text: "Here's the guide: https://example.com/guide", button: null });
+    assert.equal(last().body, '{"text":"Here\'s the guide: https://example.com/guide","button":null}', "button: null is sent as null");
+    assert.equal(cleared.data.button, null);
+
+    const gone = await st.savedTexts.delete("12");
+    assert.equal(last().method, "DELETE");
+    assert.equal(last().url.pathname, "/v1/saved-texts/12");
+    assert.equal(gone, null, "delete resolves to null (204)");
+
+    await st.savedTexts.get("a/b");
+    assert.equal(last().url.pathname, "/v1/saved-texts/a%2Fb", "the id stays one path segment");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Calendar notes and manual posts: method, path, query, body, null ─────────
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  let answer = { data: {} };
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: new URL(String(url)), method: init.method, body: init.body });
+    return new Response(JSON.stringify(answer), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 0 });
+    const last = () => calls[calls.length - 1];
+
+    answer = { data: [], start_date: "2026-12-01", end_date: "2026-12-31", timezone: "Europe/Amsterdam", has_more: true };
+    const listed = await c.calendarNotes.list({
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      state: "due",
+      timezone: "Europe/Amsterdam",
+    });
+    assert.equal(last().method, "GET");
+    assert.equal(last().url.pathname, "/v1/calendar/notes");
+    assert.equal(last().url.searchParams.get("start_date"), "2026-12-01");
+    assert.equal(last().url.searchParams.get("end_date"), "2026-12-31");
+    assert.equal(last().url.searchParams.get("state"), "due");
+    assert.equal(last().url.searchParams.get("timezone"), "Europe/Amsterdam");
+    assert.equal(last().url.searchParams.has("kind"), false, "an unset filter is left out");
+    assert.equal(listed.timezone, "Europe/Amsterdam", "the list answer keeps timezone");
+    assert.equal(listed.end_date, "2026-12-31");
+    assert.equal(listed.has_more, true, "the list answer keeps has_more");
+
+    await c.calendarNotes.list();
+    assert.equal(last().url.search, "", "list() without params sends no query");
+    await c.calendarNotes.list({ kind: "note" });
+    assert.equal(last().url.searchParams.get("kind"), "note");
+
+    answer = { data: { id: "41", kind: "manual_post" }, timezone: "Europe/Amsterdam" };
+    const created = await c.calendarNotes.create({
+      kind: "manual_post",
+      title: "Poll: which colour next?",
+      date: "2026-12-12",
+      time: "18:00",
+      timezone: "Europe/Amsterdam",
+      channels: ["instagram", "whatsapp"],
+      format: "Story with a poll",
+    });
+    assert.equal(last().method, "POST");
+    assert.equal(last().url.pathname, "/v1/calendar/notes");
+    assert.deepEqual(JSON.parse(last().body), {
+      kind: "manual_post",
+      title: "Poll: which colour next?",
+      date: "2026-12-12",
+      time: "18:00",
+      timezone: "Europe/Amsterdam",
+      channels: ["instagram", "whatsapp"],
+      format: "Story with a poll",
+    });
+    assert.equal(created.data.id, "41");
+    assert.equal(created.timezone, "Europe/Amsterdam", "the item answer keeps timezone");
+
+    await c.calendarNotes.get("n 1/x");
+    assert.equal(last().method, "GET");
+    assert.equal(last().url.pathname, "/v1/calendar/notes/n%201%2Fx", "get encodes the id as one segment");
+    assert.equal(last().url.search, "");
+    await c.calendarNotes.get("41", { timezone: "America/New_York" });
+    assert.equal(last().url.pathname, "/v1/calendar/notes/41");
+    assert.equal(last().url.searchParams.get("timezone"), "America/New_York");
+
+    await c.calendarNotes.update("n 1/x", { time: null });
+    assert.equal(last().method, "PATCH");
+    assert.equal(last().url.pathname, "/v1/calendar/notes/n%201%2Fx", "update encodes the id");
+    assert.deepEqual(JSON.parse(last().body), { time: null }, "time: null is sent as null, nothing else");
+
+    await c.calendarNotes.update("41", { description: null, format: null, posted_url: null });
+    assert.deepEqual(JSON.parse(last().body), { description: null, format: null, posted_url: null });
+    await c.calendarNotes.update("41", { color: null });
+    assert.deepEqual(JSON.parse(last().body), { color: null }, "color: null is sent as null (default colour back)");
+
+    await c.calendarNotes.update("41", {
+      posted: true,
+      posted_url: "https://www.instagram.com/stories/omnisocials/1234567890",
+    });
+    assert.deepEqual(JSON.parse(last().body), {
+      posted: true,
+      posted_url: "https://www.instagram.com/stories/omnisocials/1234567890",
+    });
+    await c.calendarNotes.update("41", { posted: false });
+    assert.deepEqual(JSON.parse(last().body), { posted: false }, "posted: false is sent");
+
+    answer = { data: { id: "n 1/x", deleted: true } };
+    const removed = await c.calendarNotes.delete("n 1/x");
+    assert.equal(last().method, "DELETE");
+    assert.equal(last().url.pathname, "/v1/calendar/notes/n%201%2Fx", "delete encodes the id");
+    assert.equal(last().body, undefined);
+    assert.deepEqual(removed, { data: { id: "n 1/x", deleted: true } }, "delete returns the body");
+
+    for (const bad of ["", ".", ".."]) {
+      const before = calls.length;
+      await assert.rejects(c.calendarNotes.get(bad), OmniSocialsError);
+      await assert.rejects(c.calendarNotes.delete(bad), OmniSocialsError);
+      assert.equal(calls.length, before, `an id of ${JSON.stringify(bad)} sends nothing`);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ─── Calendar notes: a 403 forbidden is a PermissionDeniedError ────────────────
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ error: { code: "forbidden", message: "Only the person who made this note can change it." } }),
+      { status: 403, headers: { "content-type": "application/json" } }
+    );
+  try {
+    const c = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 0 });
+    await assert.rejects(c.calendarNotes.update("41", { title: "New" }), (err) => {
+      assert.equal(err.name, "PermissionDeniedError");
+      assert.equal(err.status, 403);
+      assert.equal(err.code, "forbidden");
+      return true;
+    });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -985,10 +1261,14 @@ const cjsVerified = cjs.verifyWebhookSignature({
 assert.equal(cjsVerified.id, eventObject.id);
 
 console.log("All smoke tests passed.");
-console.log("- ESM import OK, client + 11 resources expose all inventory methods, 108 ads parity methods (ads money calls not retried)");
+console.log("- ESM import OK, client + 11 resources expose all inventory methods, 113 ads parity methods (ads money calls not retried)");
 console.log("- ads.creatives: types, list (query), get and delete (encoded id); make is retried after a 429 only");
+console.log("- ads.conversions: sendRouted (no ad account), listRoutes, setRoute, deleteRoute and log send the right method, path, query and body");
+console.log("- ads.secondChance sends POST /ads/campaigns/{id}/second-chance with the body as given and returns the draft");
 console.log("- posts.approve / reject send step_order only when given; step_changed keeps current_step_order");
+console.log("- savedTexts: list (kind), get, create, update (button: null sent), delete (204 = null), parsed answers");
 console.log("- An id stays inside one encoded path segment; an id of \"\", \".\" or \"..\" is refused before sending");
+console.log("- calendarNotes: list query (state, timezone), create body, encoded id on get/update/delete, time: null, color: null and posted sent, delete returns the body, 403 forbidden is PermissionDeniedError");
 console.log("- automations.results sends period and time_zone, listEvents sends filter and outcome not_sent, eventStory encodes both ids, dm.button (and null) pass through");
 console.log("- Webhook signature: accepts valid, rejects tampered/stale/wrong-secret/malformed; Previous header verifies with the old secret");
 console.log("- accounts.update sends only the given x_statistics keys (null kept); analytics.refreshPost retried after a 429 only; credits.get");

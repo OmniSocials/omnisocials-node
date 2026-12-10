@@ -9,6 +9,8 @@ import { PostsResource } from "./resources/posts.js";
 import { MediaResource } from "./resources/media.js";
 import { FoldersResource } from "./resources/folders.js";
 import { HashtagSetsResource } from "./resources/hashtag-sets.js";
+import { SavedTextsResource } from "./resources/saved-texts.js";
+import { CalendarNotesResource } from "./resources/calendar-notes.js";
 import { TagsResource } from "./resources/tags.js";
 import { LimitsResource } from "./resources/limits.js";
 import { FeatureRequestsResource } from "./resources/feature-requests.js";
@@ -24,7 +26,7 @@ import { AdsResource } from "./resources/ads.js";
 import { WebhooksResource } from "./resources/webhooks.js";
 import { InboxResource } from "./resources/inbox.js";
 
-export const VERSION = "0.23.0";
+export const VERSION = "0.24.0";
 
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -85,6 +87,10 @@ export class OmniSocials {
   readonly media: MediaResource;
   readonly folders: FoldersResource;
   readonly hashtagSets: HashtagSetsResource;
+  /** Saved first comments and DMs, to copy into a post or an automation. */
+  readonly savedTexts: SavedTextsResource;
+  /** Calendar notes and manual posts (posts made by hand in a network's own app). */
+  readonly calendarNotes: CalendarNotesResource;
   readonly tags: TagsResource;
   readonly approvalWorkflows: ApprovalWorkflowsResource;
   readonly accounts: AccountsResource;
@@ -128,6 +134,8 @@ export class OmniSocials {
     this.media = new MediaResource(this);
     this.folders = new FoldersResource(this);
     this.hashtagSets = new HashtagSetsResource(this);
+    this.savedTexts = new SavedTextsResource(this);
+    this.calendarNotes = new CalendarNotesResource(this);
     this.tags = new TagsResource(this);
     this.approvalWorkflows = new ApprovalWorkflowsResource(this);
     this.accounts = new AccountsResource(this);

@@ -40,6 +40,9 @@ export class MediaResource {
    * `file` can be a Buffer, Uint8Array, ArrayBuffer, Blob, or a filesystem
    * path string. A PDF is rasterized into image slides and returned as a
    * carousel (`slides` + `media_ids`).
+   *
+   * The file is read from the path as given. Do not pass a path built from
+   * untrusted user input.
    */
   async upload(params: UploadMediaParams): Promise<MediaUploadResponse> {
     const { file, name, folder, folder_id } = params;

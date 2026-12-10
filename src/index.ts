@@ -22,6 +22,8 @@ export { PostsResource } from "./resources/posts.js";
 export { MediaResource } from "./resources/media.js";
 export { FoldersResource } from "./resources/folders.js";
 export { HashtagSetsResource } from "./resources/hashtag-sets.js";
+export { SavedTextsResource } from "./resources/saved-texts.js";
+export { CalendarNotesResource } from "./resources/calendar-notes.js";
 export { TagsResource } from "./resources/tags.js";
 export { LimitsResource } from "./resources/limits.js";
 export { FeatureRequestsResource } from "./resources/feature-requests.js";
@@ -133,6 +135,23 @@ export type {
   HashtagSet,
   CreateHashtagSetParams,
   UpdateHashtagSetParams,
+  // Saved texts
+  SavedText,
+  SavedTextKind,
+  SavedTextButton,
+  ListSavedTextsParams,
+  CreateSavedTextParams,
+  UpdateSavedTextParams,
+  // Calendar notes and manual posts
+  CalendarNote,
+  CalendarNotePerson,
+  ManualPostChannel,
+  ListCalendarNotesParams,
+  CreateCalendarNoteParams,
+  UpdateCalendarNoteParams,
+  CalendarNoteList,
+  CalendarNoteResponse,
+  CalendarNoteDeleteResponse,
   // Accounts
   Account,
   AccountXStatistics,
@@ -267,12 +286,20 @@ export type {
   AdDraftDefaults,
   AdMediaFile,
   AdDraftAd,
+  AdDraftAdSet,
   AdDraftTargeting,
   AdDraftParams,
+  AdDraftCreateParams,
   AdDraftIssue,
   AdDraftCampaign,
   AdDraft,
+  AdDraftSet,
+  AdDraftSecondChance,
   AdClientApproval,
+  AdCampaignSecondChance,
+  AdSecondChanceHint,
+  AdSecondChanceCopy,
+  SecondChanceAdCampaignParams,
   AttachAdDraftAccountParams,
   LaunchAdDraftParams,
   LaunchAdDraftResult,
@@ -388,6 +415,7 @@ export type {
   AdBulkStatusResult,
   DuplicateAdCampaignParams,
   AdCampaignAd,
+  AdCampaignAdSecondChance,
   AdCampaignAdsList,
   NewCampaignAd,
   AdReview,
@@ -418,6 +446,15 @@ export type {
   AdConversionEvent,
   SendAdConversionEventsParams,
   AdConversionEventsResult,
+  AdConversionHeldEvent,
+  AdConversionNetwork,
+  SendRoutedAdConversionEventsParams,
+  AdConversionDelivery,
+  AdConversionSendResult,
+  AdConversionRoute,
+  SetAdConversionRouteParams,
+  ListAdConversionLogParams,
+  AdConversionLogEvent,
   AdBreakdown,
   AdInsightsQueryParams,
   AdInsightsRow,

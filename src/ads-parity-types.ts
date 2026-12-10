@@ -208,6 +208,8 @@ export interface AdNetworkAdFields {
   };
   /** Ads in ChatGPT: when the ad is useful (not exact keywords; 500 characters each). */
   openai?: { context_hints?: string[]; [key: string]: unknown };
+  /** Snapchat: the brand name the ad shows (32 characters, optional). */
+  snapchat?: { brand_name?: string; [key: string]: unknown };
   /**
    * Microsoft Advertising: the business name every Audience ad shows (25
    * characters, required there), an optional long headline (90) and an
@@ -391,8 +393,24 @@ export interface AdCampaignAd {
     media: unknown[];
     variant: string | null;
   } | null;
+  /**
+   * The ad got a second chance (`ads.secondChance()`): the draft with its
+   * copy, and when this ad paused for it. `null` otherwise. An older API
+   * leaves it out.
+   */
+  second_chance?: AdCampaignAdSecondChance | null;
   created_at: string | null;
   [key: string]: unknown;
+}
+
+/** `second_chance` of an ad ({@link AdCampaignAd}). */
+export interface AdCampaignAdSecondChance {
+  /** The draft (`ads.drafts.get()`) that holds the copy. */
+  group_id: string;
+  /** The copies' campaign. */
+  campaign_id: number | null;
+  /** When this ad paused because its copy ran; `null` before that. */
+  paused_at: string | null;
 }
 
 export interface AdCampaignAdsList {
@@ -511,10 +529,19 @@ export interface CreateAdAudienceParams {
   /**
    * Optional first members of a customer list (the same shape as
    * `ads.audiences.addMembers()`). Pinterest needs them: it makes a list
-   * only together with its first people.
+   * only together with its first people. Only Pinterest, TikTok, Reddit and
+   * ChatGPT take them here; Meta, Google, LinkedIn and X answer
+   * `400 audience_members_at_create_not_supported` (add them afterwards).
    */
   schema?: string[];
   rows?: string[][];
+  /**
+   * Required with `rows`: `true` only when every person in the rows agreed
+   * that their data is used to show them ads (explicit consent for people in
+   * the EU, the UK and Switzerland). Without it the API answers
+   * `400 consent_confirmation_required`. Not needed to remove people.
+   */
+  consent_confirmed?: boolean;
 }
 
 export interface UpdateAdAudienceParams {
@@ -536,6 +563,13 @@ export interface AdAudienceMembersParams {
   ad_account_id: number | string;
   schema: string[];
   rows: string[][];
+  /**
+   * Required to add people: `true` only when every person in the rows agreed
+   * that their data is used to show them ads (explicit consent for people in
+   * the EU, the UK and Switzerland). Without it the API answers
+   * `400 consent_confirmation_required`. Not needed to remove people.
+   */
+  consent_confirmed?: boolean;
 }
 
 export interface AdAudienceCompaniesParams {
@@ -649,6 +683,12 @@ export interface CreateAdCustomConversionParams {
   destination_id: string;
   event?: string;
   url_contains?: string;
+  /**
+   * LinkedIn only: link the new conversion rule to every campaign of the ad
+   * account (up to 200). LinkedIn counts a conversion only for the campaigns
+   * linked to its rule. Another network answers 400 to `true`.
+   */
+  link_all_campaigns?: boolean;
 }
 
 /**
@@ -675,9 +715,34 @@ export interface AdConversionEvent {
   currency?: string;
   content_ids?: string[];
   order_id?: string;
+  /**
+   * The person's consent as your banner or form recorded it. `ad_user_data`
+   * "denied" holds the event on every network; a person in the EEA, the UK
+   * or Switzerland (`user.country`) needs it "granted". `ad_personalization`
+   * "denied" goes to Google with the signal and is held on other networks.
+   */
+  consent?: {
+    ad_user_data?: "granted" | "denied";
+    ad_personalization?: "granted" | "denied";
+  };
+  /**
+   * The person opted out of the sale or sharing of their data under a US
+   * state privacy law. Meta and TikTok get Limited Data Use (needs the
+   * person's public `user.client_ip`), Pinterest LDP (needs a two-letter US
+   * state in `user.state` and `user.country` "US"); Google, LinkedIn, X and
+   * Snapchat hold the event.
+   */
+  opt_out?: boolean;
   user?: {
     email?: string | string[];
     phone?: string | string[];
+    first_name?: string;
+    last_name?: string;
+    city?: string;
+    state?: string;
+    zip?: string;
+    /** ISO 3166-1 alpha-2 in clear text, e.g. "NL". Decides the consent rule. */
+    country?: string;
     external_id?: string;
     client_ip?: string;
     client_user_agent?: string;
@@ -689,6 +754,8 @@ export interface AdConversionEvent {
       twclid?: string;
       gclid?: string;
       li_fat_id?: string;
+      /** Snapchat's click id from the ad link (ScCid). */
+      sc_click_id?: string;
     };
     [key: string]: unknown;
   };
@@ -700,12 +767,137 @@ export interface SendAdConversionEventsParams {
   destination_id: string;
   /** At most 1,000 per call. */
   events: AdConversionEvent[];
+  /**
+   * `true` = check the events and record none. Google and Pinterest check them on the network (`network_checked: true`); Meta, TikTok, LinkedIn, X and Snapchat get nothing, only OmniSocials' own checks run
+   * (`network_checked: false`). 
+   */
+  test?: boolean;
+}
+
+/** An event OmniSocials did not send because of consent or an opt-out. */
+export interface AdConversionHeldEvent {
+  index: number;
+  event_id?: string;
+  reason:
+    | "consent_denied"
+    | "consent_required"
+    | "personalization_denied"
+    | "opt_out_not_supported"
+    | "opt_out_needs_ip"
+    | "opt_out_needs_state";
+  message: string;
 }
 
 export interface AdConversionEventsResult {
   received: number;
   accepted: number;
   errors: unknown[];
+  /** Events not sent because of consent or a US opt-out, by index. */
+  held?: AdConversionHeldEvent[];
+  /** Present (true) when the call was a test: nothing was recorded. */
+  test?: boolean;
+  /** With `test`: true = the network checked the events, false = only OmniSocials' checks ran. */
+  network_checked?: boolean;
+  [key: string]: unknown;
+}
+
+/** The networks that take conversion events from `ads.conversions.sendRouted()`. */
+export type AdConversionNetwork = "meta" | "google" | "tiktok" | "linkedin" | "pinterest" | "x" | "snapchat";
+
+/** `ads.conversions.sendRouted()`: no ad account or destination, each event goes to every network set for its name. */
+export interface SendRoutedAdConversionEventsParams {
+  /** At most 1,000 per call. The same event objects as `sendEvents()`. */
+  events: AdConversionEvent[];
+  /**
+   * `true` = every network gets the events as a test and records none. Google and Pinterest check them on the
+   * network; for the others only OmniSocials checks them (`checked_by` on each delivery).
+   */
+  test?: boolean;
+}
+
+/** What one network did with one event. */
+export interface AdConversionDelivery {
+  network: AdConversionNetwork;
+  ad_account_id?: number;
+  destination_id?: string;
+  status: "accepted" | "failed" | "held";
+  /**
+   * failed: `no_match_key` (nothing this network can match on), `refused` (see `message`),
+   * `conversion_rule_disabled`, `not_found` ... held: the consent and opt-out reasons of `sendEvents()`.
+   */
+  reason?: string;
+  message?: string;
+  test?: boolean;
+  /** Test events: who checked the event. */
+  checked_by?: "network" | "omnisocials";
+  [key: string]: unknown;
+}
+
+export interface AdConversionSendResult {
+  received: number;
+  /** Deliveries a network accepted (one event to 3 networks = 3). */
+  sent: number;
+  failed: number;
+  /** Deliveries held for consent or an opt-out. */
+  held: number;
+  events: {
+    index: number;
+    event_name: string;
+    event_id?: string;
+    deliveries: AdConversionDelivery[];
+    [key: string]: unknown;
+  }[];
+  /** Event names with no destination: these events went nowhere. */
+  unrouted: string[];
+  test?: boolean;
+  [key: string]: unknown;
+}
+
+/** One setting of where an event name goes: this name goes to this destination on this network. */
+export interface AdConversionRoute {
+  id: number;
+  event_name: string;
+  network: AdConversionNetwork;
+  /** `selected: false` = the ad account is no longer confirmed: events of this setting fail until it is set again. */
+  ad_account: { id: number; name: string | null; selected: boolean; [key: string]: unknown };
+  destination: { id: string; name: string | null; kind: string | null; [key: string]: unknown };
+  /** The event name this network gets when it differs (TikTok `CompletePayment` for `Purchase`); null = the same name. */
+  network_event: string | null;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+/** `ads.conversions.setRoute()`. One destination per event name and network: a second call replaces the first. */
+export interface SetAdConversionRouteParams {
+  /** 1 to 100 characters, e.g. `Purchase`. Matched case-insensitively. */
+  event_name: string;
+  ad_account_id: number | string;
+  /** One that `ads.conversions.destinations()` lists for the ad account. */
+  destination_id: string;
+  /** The name this network gets when it differs from `event_name`. Left out or null = the same name. */
+  network_event?: string | null;
+}
+
+/** `ads.conversions.log()`. */
+export interface ListAdConversionLogParams {
+  /** 1 to 200, default 50. */
+  limit?: number;
+  /** An event id: only older events (`next_before` of the previous page). */
+  before?: number;
+}
+
+/** An event sent with `sendRouted()` (kept 30 days, no personal data). */
+export interface AdConversionLogEvent {
+  id: number;
+  received_at: string;
+  event_time: string | null;
+  event_name: string;
+  event_id: string | null;
+  value: number | null;
+  currency: string | null;
+  source: "api" | "mcp" | "app";
+  test: boolean;
+  deliveries: AdConversionDelivery[];
   [key: string]: unknown;
 }
 
@@ -848,26 +1040,40 @@ export interface UndoAdRuleActivityParams {
 
 // ─── Your own results ─────────────────────────────────────────────────────────
 
-/** One day of your own numbers. Name the campaign by one of the id fields. */
+/**
+ * One day of your own numbers. Name one of your ads (`ad_id` or
+ * `utm_content`) or the campaign (one of the other id fields). An ad wins:
+ * the row is stored under the ad and the ad's campaign. The metric names
+ * `leads_qualified` and `leads_won` are refused (counted from the lead forms).
+ */
 export interface AdResultRow {
   /** `YYYY-MM-DD`. */
   day: string;
   metric: string;
   value: number;
+  /** One of your OmniSocials ads; an id that is not in the workspace answers `404 not_found`. */
+  ad_id?: number | string;
+  /** The `utm_content` your site recorded: counts when it is all digits and one of your ads, else the campaign fields count. */
+  utm_content?: string;
   campaign_id?: number | string;
   external_campaign_id?: string;
   platform?: AdPlatform;
+  /** A value that is one of your OmniSocials campaign ids links the row to that campaign. */
   utm_campaign?: string;
   campaign_name?: string;
 }
 
 export interface ListAdResultsParams extends AdDateRangeParams {
   campaign_id?: number | string;
+  /** Only the rows of this ad. Each row of the answer carries `ad_id` (a string, `null` for a row per campaign). */
+  ad_id?: number | string;
   metric?: string;
 }
 
 export interface AdResultTotalsParams extends AdDateRangeParams {
   campaign_id?: number | string;
+  /** The totals of this ad; the answer echoes `ad_id`. */
+  ad_id?: number | string;
 }
 
 export interface PutAdResultMetricParams {
@@ -875,6 +1081,12 @@ export interface PutAdResultMetricParams {
   unit?: "number" | "money" | "percent";
   /** Numbers, + - * / ( ) and spend, impressions, clicks, conversions, leads, results_<key>. */
   formula?: string;
+  /**
+   * `true` = the one result the Campaigns table shows (clears `main` on every
+   * other metric of the workspace). The lead metrics (`leads_qualified`,
+   * `leads_won`) take only `label` and `main`.
+   */
+  main?: boolean;
 }
 
 // ─── Creative tools ───────────────────────────────────────────────────────────

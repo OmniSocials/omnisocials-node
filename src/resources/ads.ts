@@ -15,6 +15,9 @@ import type {
   AdCampaignAnalyticsParams,
   AdComment,
   AdConversionEventsResult,
+  AdConversionLogEvent,
+  AdConversionRoute,
+  AdConversionSendResult,
   AdDateRangeParams,
   AdExistingPreviewParams,
   AdExternalCampaign,
@@ -63,6 +66,7 @@ import type {
   DuplicateAdCampaignParams,
   DuplicateAdObjectParams,
   ListAdAudiencesParams,
+  ListAdConversionLogParams,
   ListAdLeadsParams,
   ListAdMediaParams,
   ListAdResultsParams,
@@ -72,6 +76,8 @@ import type {
   PutAdResultMetricParams,
   ReserveAdReachFrequencyParams,
   SendAdConversionEventsParams,
+  SendRoutedAdConversionEventsParams,
+  SetAdConversionRouteParams,
   SetAdPartnershipPermissionParams,
   SetAdStatusParams,
   UndoAdRuleActivityParams,
@@ -94,6 +100,7 @@ import type {
   AdDraft,
   AdDraftDefaults,
   AdDraftParams,
+  AdDraftCreateParams,
   AdMultiActivateResult,
   AdMultiBoostResult,
   AdMultiResponse,
@@ -113,6 +120,7 @@ import type {
   ListAdCreativesParams,
   ListResponse,
   MakeAdCreativesParams,
+  SecondChanceAdCampaignParams,
   UpdateAdCampaignParams,
 } from "../types.js";
 
@@ -154,9 +162,14 @@ export class AdDraftsResource {
    * the dashboard, where the person checks and starts the ad: hand it over)
    * and per network `readiness`. A `budget.currency` other than the
    * attached ad account's currency answers `400 currency_mismatch` with
-   * `param: "budget.currency"`. Requires `ads:write`.
+   * `param: "budget.currency"`. Several drafts for one task: the first
+   * answers `batch_id` and `batch_review_url`; pass that `batch_id` on the
+   * next ones and hand over the one review page, where the person starts
+   * them all at once (only in OmniSocials). Several ad sets in one draft:
+   * send `ad_sets` instead of `ads`; each set becomes its own campaign per
+   * network with its own daily amount. Requires `ads:write`.
    */
-  create(params: AdDraftParams): Promise<ItemResponse<AdDraft>> {
+  create(params: AdDraftCreateParams): Promise<ItemResponse<AdDraft>> {
     return this.client.post("/ads/drafts", params);
   }
 
@@ -169,8 +182,10 @@ export class AdDraftsResource {
    * `PUT /ads/drafts/{group_id}` - replace the draft with the full body.
    * Networks that already started are left alone (`campaigns[].editable`).
    * A `budget.currency` other than the attached ad account's currency
-   * answers `400 currency_mismatch` with `param: "budget.currency"`.
-   * Requires `ads:write`.
+   * answers `400 currency_mismatch` with `param: "budget.currency"`. A
+   * draft with 2 or more ad sets takes them all as `ad_sets`, each with the
+   * `key` the draft answered; the flat `ads` answers `400 validation_error`
+   * there. Requires `ads:write`.
    */
   update(groupId: string, params: AdDraftParams): Promise<ItemResponse<AdDraft>> {
     return this.client.put(`/ads/drafts/${encodeURIComponent(groupId)}`, params);
@@ -583,7 +598,9 @@ export class AdAudiencesResource {
   /**
    * `POST /ads/audiences/{audienceId}/members` - add people to a customer
    * list. Send the raw values: OmniSocials hashes them with SHA-256 before
-   * they leave and stores nothing. At most 10,000 rows. Requires `ads:write`.
+   * they leave and stores nothing. At most 10,000 rows. Send
+   * `consent_confirmed: true` (every person agreed to ads use, and you accept the network's customer list terms such as Google's Customer Match terms), or the API
+   * answers `400 consent_confirmation_required`. Requires `ads:write`.
    */
   addMembers(audienceId: string, params: AdAudienceMembersParams): Promise<ItemResponse<AdsData>> {
     return this.client.post(`/ads/audiences/${seg(audienceId)}/members`, params);
@@ -677,10 +694,52 @@ export class AdConversionsResource {
   /**
    * `POST /ads/conversions/events` - send up to 1,000 conversion events from
    * your server. Raw email and phone are hashed with SHA-256 before they
-   * leave; nothing is stored. Requires `ads:write`.
+   * leave; nothing is stored. Pass `consent` and `opt_out` per event: an
+   * event a network may not get is not sent and comes back in `held`.
+   * `test: true` checks the events and records none. Requires `ads:write`.
    */
   sendEvents(params: SendAdConversionEventsParams): Promise<ItemResponse<AdConversionEventsResult>> {
     return this.client.post("/ads/conversions/events", params);
+  }
+
+  /**
+   * `POST /ads/conversions/send` - one call, every network. No ad account or
+   * destination: each event goes to every network set for its `event_name`
+   * (`setRoute()`), and each network gets only its own click ids. The answer
+   * lists what each network did per event (`deliveries`) and the names with no
+   * destination (`unrouted`). Same events, hashing, holds and `test` as
+   * `sendEvents()`. Requires `ads:write`.
+   */
+  sendRouted(params: SendRoutedAdConversionEventsParams): Promise<ItemResponse<AdConversionSendResult>> {
+    return this.client.post("/ads/conversions/send", params);
+  }
+
+  /** `GET /ads/conversions/routes` - where each event name goes, per network. Requires `ads:read`. */
+  listRoutes(): Promise<ItemResponse<{ routes: AdConversionRoute[]; [key: string]: unknown }>> {
+    return this.client.get("/ads/conversions/routes");
+  }
+
+  /**
+   * `PUT /ads/conversions/routes` - send events of `event_name` to this
+   * destination. One per name and network: a second call replaces the first.
+   * At most 100 per workspace. Requires `ads:write`.
+   */
+  setRoute(params: SetAdConversionRouteParams): Promise<ItemResponse<{ route: AdConversionRoute; [key: string]: unknown }>> {
+    return this.client.put("/ads/conversions/routes", params);
+  }
+
+  /** `DELETE /ads/conversions/routes/{routeId}` - stop sending that name to that network. Requires `ads:write`. */
+  deleteRoute(routeId: number | string): Promise<ItemResponse<{ deleted: number; [key: string]: unknown }>> {
+    return this.client.delete(`/ads/conversions/routes/${seg(routeId)}`);
+  }
+
+  /**
+   * `GET /ads/conversions/log` - the events sent with `sendRouted()` in the
+   * last 30 days, newest first, with what each network did. No personal data
+   * is kept. Page with `before` = `next_before`. Requires `ads:read`.
+   */
+  log(params: ListAdConversionLogParams = {}): Promise<ItemResponse<{ events: AdConversionLogEvent[]; next_before: number | null; [key: string]: unknown }>> {
+    return this.client.get("/ads/conversions/log", query(params));
   }
 }
 
@@ -832,31 +891,34 @@ export class AdRulesResource {
   }
 }
 
-/** Your own numbers per campaign and day (qualified leads, sales, revenue); rules read them as `results.<metric>`. */
+/** Your own numbers per campaign or ad and day (qualified leads, sales, revenue); rules read them as `results.<metric>`. */
 export class AdResultsResource {
   constructor(private readonly client: OmniSocials) {}
 
-  /** `GET /ads/campaign-results`. Requires `ads:read`. */
+  /** `GET /ads/campaign-results` (`ad_id` keeps one ad; each row carries `ad_id`, `null` for a campaign row). Requires `ads:read`. */
   list(params: ListAdResultsParams = {}): Promise<ItemResponse<{ results: AdsData[]; [key: string]: unknown }>> {
     return this.client.get("/ads/campaign-results", query(params));
   }
 
-  /** `POST /ads/campaign-results` - up to 5,000 rows; sending a day again replaces it. Requires `ads:write`. */
+  /**
+   * `POST /ads/campaign-results` - up to 5,000 rows, each naming an ad (`ad_id`, `utm_content`) or a campaign;
+   * the answer adds `matched_to_ads`. Sending a day again replaces it. Requires `ads:write`.
+   */
   upload(rows: AdResultRow[]): Promise<ItemResponse<AdsData>> {
     return this.client.post("/ads/campaign-results", { rows });
   }
 
-  /** `GET /ads/campaign-results/totals` - totals over a period, with the formulas. Requires `ads:read`. */
+  /** `GET /ads/campaign-results/totals` - totals over a period, with the formulas (`ad_id` counts one ad). Requires `ads:read`. */
   totals(params: AdResultTotalsParams = {}): Promise<ItemResponse<AdsData>> {
     return this.client.get("/ads/campaign-results/totals", query(params));
   }
 
-  /** `GET /ads/campaign-results/metrics` - your metric names and formulas. Requires `ads:read`. */
+  /** `GET /ads/campaign-results/metrics` - your metric names and formulas, each with `main` and `source`. Requires `ads:read`. */
   metrics(): Promise<ItemResponse<{ metrics: AdsData[]; [key: string]: unknown }>> {
     return this.client.get("/ads/campaign-results/metrics");
   }
 
-  /** `PUT /ads/campaign-results/metrics/{key}` - name a metric or define a formula. Requires `ads:write`. */
+  /** `PUT /ads/campaign-results/metrics/{key}` - name a metric, define a formula or pick the main result (`main`). Requires `ads:write`. */
   putMetric(key: string, params: PutAdResultMetricParams): Promise<ItemResponse<AdsData>> {
     return this.client.put(`/ads/campaign-results/metrics/${seg(key)}`, params);
   }
@@ -1371,6 +1433,27 @@ export class AdsResource {
    */
   duplicate(id: number | string, params: DuplicateAdCampaignParams = {}): Promise<ItemResponse<AdCampaign>> {
     return this.client.post(`/ads/campaigns/${encodeURIComponent(String(id))}/duplicate`, params);
+  }
+
+  /**
+   * `POST /ads/campaigns/{id}/second-chance` - give ads that got little spend
+   * a second chance: copies the picked ads (`ad_ids`, at most 6; text A and
+   * text B of one ad go together) of a campaign that ran into a new DRAFT
+   * with one ad set and its own `daily_amount` (major units, 10 = 10 EUR).
+   * Same network, ad account, goal, audience and settings; new ids and new
+   * tracking tags. Nothing spends: the draft starts like any draft
+   * (`ads.drafts.launch()` or a person at `review_url`). Once a copy runs,
+   * the originals pause by themselves. Pick the ads from
+   * `second_chance_hint.ad_ids` of `ads.get()` or any ad of the campaign.
+   * Meta only: `keep_engagement: true` shows the original posts, so their
+   * likes and comments stay. Answers the draft (as `ads.drafts.get()`) with
+   * `second_chance` and `review_url`. Errors: `400 validation_error` /
+   * `too_many_ads`, `404 ad_not_found`, `409 already_second_chance` /
+   * `not_started` / `keep_engagement_unavailable`. Requires `ads:write` and
+   * the `manage_ads` permission.
+   */
+  secondChance(id: number | string, params: SecondChanceAdCampaignParams): Promise<ItemResponse<AdDraft>> {
+    return this.client.post(`/ads/campaigns/${encodeURIComponent(String(id))}/second-chance`, params);
   }
 
   /**

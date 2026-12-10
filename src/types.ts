@@ -62,9 +62,9 @@ export type MediaIdInput = string | { id: string; alt?: string };
 export interface XThreadPartInput {
   /** Tweet text, up to 280 chars standard, 25,000 for X Premium/Premium+ accounts. */
   text: string;
-  /** Optional per-part media as Library ids from media upload (max 4 combined with media_urls). Entries accept `{ id, alt }` objects for per-media alt text. */
+  /** Optional per-part media as Library ids from media upload (max 20 combined with media_urls). Entries accept `{ id, alt }` objects for per-media alt text. */
   media_ids?: MediaIdInput[];
-  /** Optional per-part media as external URLs (max 4 combined with media_ids). Entries accept `{ url, alt }` objects for per-media alt text. */
+  /** Optional per-part media as external URLs (max 20 combined with media_ids). Entries accept `{ url, alt }` objects for per-media alt text. */
   media_urls?: MediaUrlInput[];
 }
 
@@ -1282,6 +1282,227 @@ export interface UpdateHashtagSetParams {
   name?: string;
   /** Replaces the FULL hashtag list: an array, or a single string of tags. */
   hashtags?: string[] | string;
+}
+
+// ─── Saved texts ─────────────────────────────────────────────────────────────
+
+/** What a saved text is for: a post's first comment, or a DM. */
+export type SavedTextKind = "first_comment" | "dm";
+
+/** The link button under a saved DM. */
+export interface SavedTextButton {
+  /** 1 to 20 characters. */
+  title: string;
+  /** Starts with `https://`, at most 900 characters. Stored as the parsed address (`https://example.com` becomes `https://example.com/`). */
+  url: string;
+}
+
+/** A first comment or a DM the workspace saved once under a name. */
+export interface SavedText {
+  id: string;
+  /** Never changes. */
+  kind: SavedTextKind;
+  /** Unique per kind in the workspace (case-insensitive), at most 120 characters. */
+  name: string;
+  /** The text, line breaks kept. */
+  text: string;
+  /** The DM's link button, or `null` (always `null` on a first comment). */
+  button: SavedTextButton | null;
+  created_at: string;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+// ─── Calendar notes and manual posts ────────────────────────────────────────
+
+/**
+ * The networks a manual post can name: the ones OmniSocials publishes to,
+ * plus networks it does not publish to (`whatsapp`, `snapchat`, `reddit`,
+ * `tumblr`, `wordpress`, `slack`, `whop`, `other`).
+ */
+export type ManualPostChannel =
+  | "instagram"
+  | "facebook"
+  | "tiktok"
+  | "youtube"
+  | "linkedin"
+  | "linkedin_page"
+  | "x"
+  | "threads"
+  | "pinterest"
+  | "bluesky"
+  | "mastodon"
+  | "google_business"
+  | "telegram"
+  | "discord"
+  | "whatsapp"
+  | "snapchat"
+  | "reddit"
+  | "tumblr"
+  | "wordpress"
+  | "slack"
+  | "whop"
+  | "other";
+
+/** The person who made a note, or who marked a manual post as posted. */
+export interface CalendarNotePerson {
+  id: string;
+  name: string | null;
+}
+
+/**
+ * A note on a calendar day, or a manual post (`kind: "manual_post"`): a
+ * placeholder for a post the team makes by hand in the network's own app (a
+ * format or a network OmniSocials does not publish). OmniSocials never
+ * publishes a manual post; with a time, its maker gets a notice in the app's
+ * bell at that time, and someone marks it as posted.
+ */
+export interface CalendarNote {
+  id: string;
+  kind: "note" | "manual_post";
+  /** The note's title, or what to post (at most 100 characters). */
+  title: string;
+  /** Details (at most 500 characters). */
+  description: string | null;
+  /** The calendar day (YYYY-MM-DD). */
+  date: string;
+  /** Manual posts: the time (HH:MM) in the answer's `timezone`, or null for the day only. */
+  time: string | null;
+  /** Manual posts: the same time as one instant (ISO 8601, UTC). */
+  due_at: string | null;
+  /** Manual posts: 1 to 6 networks. Empty for a note. */
+  channels: ManualPostChannel[];
+  /** Manual posts: the format, free text (at most 60 characters), for example "Story with a poll". */
+  format: string | null;
+  /** Manual posts: the maker gets a notice in the app's bell at the time. */
+  remind: boolean;
+  /** When the bell rang for the current time. */
+  reminder_sent_at: string | null;
+  /**
+   * Manual posts: `planned` (its time is still to come), `due` (its time
+   * passed and nobody marked it as posted) or `posted`. Null for a note.
+   */
+  state: "planned" | "due" | "posted" | null;
+  posted_at: string | null;
+  posted_by: CalendarNotePerson | null;
+  /** The https link to the live post, when someone gave it. */
+  posted_url: string | null;
+  /** Notes: the paper colour (#RRGGBB). Null for a manual post. */
+  color: string | null;
+  created_by: CalendarNotePerson | null;
+  created_at: string;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+export interface ListSavedTextsParams {
+  /** Only first comments or only DMs. Leave it out for both. */
+  kind?: SavedTextKind;
+}
+
+export interface CreateSavedTextParams {
+  kind: SavedTextKind;
+  /** At most 120 characters; white space folds to one space. */
+  name: string;
+  /** First comment 1 to 2,200 characters; DM 1 to 1,000, or 1 to 640 with a button. */
+  text: string;
+  /** A link button under a DM (`dm` only). */
+  button?: SavedTextButton | null;
+}
+
+export interface UpdateSavedTextParams {
+  /** New name. */
+  name?: string;
+  /** New text (the limits of the saved text's kind). */
+  text?: string;
+  /** A new button replaces the stored one; `null` removes it; leave it out to keep it. */
+  button?: SavedTextButton | null;
+}
+
+export interface ListCalendarNotesParams {
+  /** First day (YYYY-MM-DD). Default today in `timezone`. */
+  start_date?: string;
+  /** Last day (YYYY-MM-DD). Default 30 days after `start_date`; at most 366 days. */
+  end_date?: string;
+  kind?: "note" | "manual_post";
+  /** Manual posts in this state only (implies `kind: "manual_post"`). `due` lists what still waits to be posted. */
+  state?: "planned" | "due" | "posted";
+  /** IANA time zone of the days and times. Default: the person's OmniSocials setting, else UTC. */
+  timezone?: string;
+}
+
+/** `GET /calendar/notes`: the notes in the range, and the range and zone the API used. */
+export interface CalendarNoteList {
+  data: CalendarNote[];
+  start_date: string;
+  end_date: string;
+  timezone: string;
+  /**
+   * True when the list stopped at its 1000 items (manual posts come first):
+   * more notes exist in the period. Ask for fewer days to read the rest.
+   */
+  has_more: boolean;
+  [key: string]: unknown;
+}
+
+/** One note, and the time zone its `time` and `state` are read in. */
+export interface CalendarNoteResponse {
+  data: CalendarNote;
+  timezone: string;
+  [key: string]: unknown;
+}
+
+/** `DELETE /calendar/notes/:id` answer. */
+export interface CalendarNoteDeleteResponse {
+  data: { id: string; deleted: true };
+  [key: string]: unknown;
+}
+
+export interface CreateCalendarNoteParams {
+  /** Default `"note"`. */
+  kind?: "note" | "manual_post";
+  /** The note's title, or what to post (at most 100 characters). */
+  title: string;
+  /** The day (YYYY-MM-DD). */
+  date: string;
+  /** Manual posts: the time (HH:MM, 24 hours) in `timezone`. Leave it out for the day only. */
+  time?: string;
+  /** IANA time zone of `time`. Default: the person's OmniSocials setting, else UTC. */
+  timezone?: string;
+  /** Manual posts: required, 1 to 6 networks. */
+  channels?: ManualPostChannel[];
+  /** Manual posts: the format, for example "Story with a poll" (at most 60 characters). */
+  format?: string;
+  /** Details (at most 500 characters). */
+  description?: string;
+  /** Manual posts: a notice in the maker's bell at the time. Default true when there is a time; needs a time. */
+  remind?: boolean;
+  /** Notes: the paper colour (#RRGGBB), default #FFE895. */
+  color?: string;
+}
+
+/** At least one field. `kind` cannot change (`400 invalid_kind`). */
+export interface UpdateCalendarNoteParams {
+  title?: string;
+  /** `null` clears it. */
+  description?: string | null;
+  /** A move to another day; a manual post keeps its time of day in `timezone`. */
+  date?: string;
+  /** Manual posts: HH:MM in `timezone`, or `null` for the day only. A new time rings the bell again. */
+  time?: string | null;
+  /** IANA time zone of `time` and of a move; send it with `time` or `date` (alone it answers `400 no_fields`). */
+  timezone?: string;
+  /** Manual posts: the full new list. */
+  channels?: ManualPostChannel[];
+  /** Manual posts: `null` clears it. */
+  format?: string | null;
+  remind?: boolean;
+  /** Notes: the paper colour (#RRGGBB); `null` puts the default #FFE895 back. */
+  color?: string | null;
+  /** Manual posts: `true` marks it as posted now (a second `true` changes nothing), `false` undoes it. */
+  posted?: boolean;
+  /** Manual posts: the https link to the live post, with `posted: true` or on a posted one; `null` clears it. */
+  posted_url?: string | null;
 }
 
 // ─── Accounts ────────────────────────────────────────────────────────────────
@@ -2549,9 +2770,8 @@ export interface FollowUpInput {
 }
 
 /**
- * `actions` on `automations.create()` / `automations.update()`; in a post's
- * `comment_dm_automation` the same without `dm.button` (see
- * {@link CommentDmActionsInput}).
+ * `actions` on `automations.create()` / `automations.update()`, and in a
+ * post's `comment_dm_automation` (see {@link CommentDmActionsInput}).
  */
 export interface AutomationActionsInput {
   /**
@@ -2590,8 +2810,12 @@ export interface AutomationActionsInput {
   follow_up?: FollowUpInput | false | null;
 }
 
-/** `actions` in a post's `comment_dm_automation`: no `dm.button` there. */
-export type CommentDmActionsInput = Omit<AutomationActionsInput, "dm"> & { dm: { text: string } };
+/**
+ * `actions` in a post's `comment_dm_automation`: the same as on
+ * `automations.create()`. On `posts.update()`, leaving `dm.button` out keeps
+ * each automation's stored button and `null` removes it.
+ */
+export type CommentDmActionsInput = AutomationActionsInput;
 
 /** `limits` on `automations.create()` / `automations.update()` and in `comment_dm_automation`. */
 export interface AutomationLimitsInput {
@@ -2889,9 +3113,9 @@ export interface AutomationStory {
 export interface CommentDmAutomationInput {
   trigger?: { keywords?: string[]; match?: AutomationMatch };
   /**
-   * As on `automations.create()`, but the DM takes no link button here: set
-   * `actions.dm.button` with `automations.update()` on the automation (a
-   * later `posts.update()` keeps a stored button).
+   * As on `automations.create()`, the link button (`actions.dm.button`)
+   * included; on `posts.update()` a DM without `button` keeps each
+   * automation's stored button and `null` removes it.
    */
   actions: CommentDmActionsInput;
   limits?: AutomationLimitsInput;
@@ -2939,7 +3163,7 @@ export interface PostCommentDmAutomation extends Automation {
 export type AdId = string;
 
 /** An ads network. */
-export type AdPlatform = "meta" | "pinterest" | "tiktok" | "linkedin" | "x" | "google" | "reddit" | "openai" | "microsoft";
+export type AdPlatform = "meta" | "pinterest" | "tiktok" | "linkedin" | "x" | "google" | "reddit" | "snapchat" | "openai" | "microsoft";
 
 /** A connected ad account (`ads.listAccounts()`). */
 export interface AdAccount {
@@ -2961,6 +3185,13 @@ export interface AdAccount {
     billing_ok?: boolean | null;
     /** ChatGPT (openai): a pasted API key (`api_key`) or an OpenAI sign-in (`oauth`). */
     connected_with?: "api_key" | "oauth";
+    /**
+     * Google and LinkedIn: when the person turned on conversions for this ad
+     * account (Turn on conversions in Channels, one more sign-in with the
+     * network). Customer list members and conversion events on Google, and
+     * conversion events on LinkedIn, need it. Absent = off.
+     */
+    conversions_enabled_at?: string;
   };
   /** Whether a person picked this account for spending in the dashboard. */
   is_selected: boolean;
@@ -3038,11 +3269,106 @@ export interface AdCampaign {
   errors?: string | null;
   /** Set on a campaign of a "Create an ad" draft: start it with `ads.drafts.launch()`. */
   group_id?: string | null;
+  /**
+   * The ad set of its draft (`ad_sets[].key` of `ads.drafts.get()`); the
+   * campaigns of one ad set on other networks share it. `null` for a boost
+   * and for a campaign saved before ad sets (2026-12-10): then the ad set's
+   * key is the `group_id`. An older API leaves it out.
+   */
+  set_key?: string | null;
+  /** The name of that ad set. */
+  set_name?: string | null;
+  /** The order of that ad set in its draft (0 = first). */
+  set_position?: number | null;
   ad_account_id?: AdId | null;
+  /**
+   * Set on a campaign made by `ads.secondChance()`: the campaign its ads come
+   * from. `null` on every other campaign. An older API leaves it out.
+   */
+  second_chance?: AdCampaignSecondChance | null;
+  /**
+   * `ads.get()` only: the ads of a running campaign that got under 5% of its
+   * spend in the last 4 days (pass `ad_ids` to `ads.secondChance()`). `null`
+   * when no ad stands out, the campaign does not run, it is a second chance
+   * itself, or it has less than 4 days of history.
+   */
+  second_chance_hint?: AdSecondChanceHint | null;
+  /** `ads.get()` only: the second chances made from this campaign's ads. */
+  second_chances?: AdSecondChanceCopy[];
   /** Campaign rows use camelCase timestamps (`createdAt`), unlike ad accounts. */
   createdAt: string;
   updatedAt?: string;
   [key: string]: unknown;
+}
+
+/** `second_chance` of a campaign made by `ads.secondChance()`. */
+export interface AdCampaignSecondChance {
+  from_campaign_id: AdId | number;
+  from_group_id: string | null;
+  from_name: string | null;
+  /** The original ads. */
+  ad_ids: number[];
+  /** Meta: the copies show the original posts, so their likes and comments stay. */
+  keep_engagement: boolean;
+  made_at: string;
+  /** When the originals paused (a copy ran); absent or `null` before that. */
+  done_at?: string | null;
+  [key: string]: unknown;
+}
+
+/** `second_chance_hint` of `ads.get()`: the ads that got little of the spend. */
+export interface AdSecondChanceHint {
+  /** The window in days (4). */
+  days: number;
+  /** The share under which an ad counts as low (0.05). */
+  share: number;
+  /** The campaign's spend in the window, in major units. */
+  total_spend: number;
+  currency: string | null;
+  /** Every ad id of the low ads (text A and text B of one ad both): pass them to `ads.secondChance()`. */
+  ad_ids: number[];
+  /** The low ads, lowest share first. */
+  ads: {
+    pair_key: string;
+    ad_ids: number[];
+    name: string | null;
+    spend: number;
+    share: number;
+    [key: string]: unknown;
+  }[];
+  [key: string]: unknown;
+}
+
+/** One second chance made from a campaign's ads (`second_chances` of `ads.get()`). */
+export interface AdSecondChanceCopy {
+  campaign_id: AdId | number;
+  group_id: string | null;
+  name: string;
+  status: AdCampaignStatus;
+  /** The copies reached the network. */
+  started: boolean;
+  /** The original ads. */
+  ad_ids: number[];
+  /** When the originals paused; `null` while the copies do not run yet. */
+  paused_at: string | null;
+  [key: string]: unknown;
+}
+
+/** `ads.secondChance()`: copy ads of a campaign that ran into a new draft with one ad set. */
+export interface SecondChanceAdCampaignParams {
+  /**
+   * Ids of the ads to copy (`ads.campaignAds.list()`, or `second_chance_hint.ad_ids`
+   * of `ads.get()`). Text A and text B of one ad go together. At most 6 ads.
+   */
+  ad_ids: (number | string)[];
+  /** The new ad set's amount a day in MAJOR units of the account's currency (10 = 10 EUR). The network minimum applies. */
+  daily_amount: number;
+  /** ISO 8601. When the copies start; left out or `null` = as soon as the draft starts. */
+  start_at?: string | null;
+  /** How many days the copies run. Left out = the source campaign's. */
+  duration_days?: number;
+  /** Meta only: each copy shows the original's post, so its likes and comments stay. Default `false`. */
+  keep_engagement?: boolean;
 }
 
 /** The targeting of a campaign: the shared fields plus `network` (this network's own). */
@@ -3444,6 +3770,36 @@ export interface AdDraftTargeting {
   networks?: Partial<Record<AdPlatform, AdNetworkTargeting>>;
 }
 
+/**
+ * One ad set of a draft (`ad_sets` of `ads.drafts.create()` and
+ * `ads.drafts.update()`, 2026-12-10). It becomes its own campaign on every
+ * network of the draft, with its own daily amount and ads. Targeting,
+ * schedule, goal and networks come from the draft.
+ */
+export interface AdDraftAdSet {
+  /**
+   * The key the draft answered in `ad_sets[].key`. Pass it on
+   * `ads.drafts.update()` to keep this ad set and its campaigns. Left out or
+   * unknown makes a new ad set.
+   */
+  key?: string;
+  /**
+   * At most 80 characters. With 2 or more ad sets each network campaign is
+   * named "<draft name> · <set name>". Left out: "Ad set 1", "Ad set 2" and
+   * so on; a name used twice gets its number.
+   */
+  name?: string;
+  /**
+   * This ad set's daily amount per network, in major units (10 = 10 a day).
+   * Left out: the draft's `budget.amount`. The amounts of all ad sets add up.
+   */
+  budget_amount?: number;
+  /** This ad set's own daily amount on one network, for example `{ tiktok: 20 }`. Wins over `budget_amount` there. */
+  budget_amounts?: Partial<Record<AdPlatform, number>>;
+  /** 1 to 6 ads, the same shape as the flat `ads` of a draft. */
+  ads: AdDraftAd[];
+}
+
 /** Body of `ads.drafts.create()` and `ads.drafts.update()` (the full draft). */
 export interface AdDraftParams {
   name?: string;
@@ -3465,10 +3821,62 @@ export interface AdDraftParams {
   )[];
   /** The daily amount per network, in major units. */
   budget: { amount: number; currency: string };
-  /** `duration_days: null` = runs until it is stopped. */
-  schedule?: { duration_days?: number | null };
+  /**
+   * `duration_days: null` = runs until it is stopped.
+   *
+   * `start_at` = when the ads start: a date and time WITH its offset (ISO
+   * 8601), for example `"2026-12-10T07:00:00-05:00"`, at most 90 days ahead
+   * (beyond that: "Pick a start within 90 days."). Left out keeps the draft's
+   * planned start (on create: no planned start), `null` removes it. The draft
+   * still starts only when a person presses Start in OmniSocials; from then on
+   * the networks wait for this time, and a time that has passed by then starts
+   * at once. Google and Microsoft start on that day in the ad account's time
+   * zone (no time of day). A date without a time or without an offset answers
+   * `400 validation_error`.
+   */
+  schedule?: { duration_days?: number | null; start_at?: string | null };
+  /**
+   * Tracking tags on every new ad (default `true`): `utm_source` (the
+   * network), `utm_medium=paid`, `utm_campaign` (the OmniSocials campaign id)
+   * and `utm_content` (the OmniSocials ad id) on the ad's link. Your own
+   * `utm_*` on the link win, key by key. Never on boosts or ads that already
+   * run; a link that would pass the network's length limit stays untagged.
+   * Left out keeps the draft's choice; `false` switches them off.
+   */
+  tracking_tags?: boolean;
   targeting: AdDraftTargeting;
-  ads: AdDraftAd[];
+  /**
+   * The ads of a draft with one ad set (1 to 6). Leave it out when you send
+   * `ad_sets`.
+   */
+  ads?: AdDraftAd[];
+  /**
+   * 1 to 20 ad sets (2026-12-10). Each becomes its own campaign on every
+   * network, with its own name, daily amount and 1 to 6 ads; targeting,
+   * schedule, goal and networks are shared. Send `ads` or `ad_sets`, not
+   * both: ads in both answer `400 validation_error`. On `update()` send every
+   * ad set again, each with the `key` the draft answered: a set without a
+   * known key is new, and a set you leave out loses its campaigns that never
+   * started. A draft with 2 or more ad sets refuses the flat `ads`
+   * (`400 validation_error`, `param: "ad_sets"`).
+   */
+  ad_sets?: AdDraftAdSet[];
+}
+
+/**
+ * `ads.drafts.create()` only: {@link AdDraftParams} plus `batch_id`, the
+ * review of several drafts (2026-12-10).
+ */
+export interface AdDraftCreateParams extends AdDraftParams {
+  /**
+   * The `batch_id` an earlier draft of this task answered, so this draft
+   * joins its review (one page where the person checks and starts every
+   * draft of the task). Leave it out on the first draft: it starts a new
+   * review. Not a uuid answers `400 validation_error`, not a review of this
+   * workspace `404 batch_not_found`, a review with 50 drafts `409 batch_full`;
+   * a refused `batch_id` makes no draft.
+   */
+  batch_id?: string;
 }
 
 export interface AdDraftIssue {
@@ -3480,6 +3888,10 @@ export interface AdDraftIssue {
 export interface AdDraftCampaign {
   id: AdId;
   platform: AdPlatform;
+  /** The ad set of this campaign (`ad_sets[].key`). An older API leaves it out. */
+  set_key?: string;
+  /** The ad set's name; `null` on a draft with one ad set that has no name. */
+  set_name?: string | null;
   status: AdCampaignStatus | string;
   /** The network never started: a save changes it, a launch starts it. */
   editable?: boolean;
@@ -3511,9 +3923,28 @@ export interface AdDraft {
   /** At least one network never started: `ads.drafts.launch()` can start it. */
   can_launch?: boolean;
   budget: { type: "daily"; amount: number | null; currency: string | null };
-  schedule: { duration_days: number | null };
+  /**
+   * `start_at` = the planned start (UTC), `null` = it starts when a person
+   * starts the draft. An older API leaves `start_at` out.
+   */
+  schedule: { duration_days: number | null; start_at?: string | null };
+  /** `true` = every new ad gets the four utm tags on its link at the start. An older API leaves it out. */
+  tracking_tags?: boolean;
+  /**
+   * Set on a draft made by `ads.secondChance()`: the campaign its ads come
+   * from. `null` on every other draft. An older API leaves it out.
+   */
+  second_chance?: AdDraftSecondChance | null;
   targeting: AdDraftTargeting;
+  /** The ads of the first ad set (a draft with one ad set has only these). */
   ads: AdDraftAd[];
+  /**
+   * Every ad set of the draft in its order, also on a draft with one ad set.
+   * Send them back as `ad_sets` on `update()`, each with its `key`. An older
+   * API leaves it out.
+   */
+  ad_sets?: AdDraftSet[];
+  /** One per network; with ad sets, one per ad set and network. */
   campaigns: AdDraftCampaign[];
   /** The builder in the dashboard, where a person checks and starts the ad: hand it over. */
   review_url: string;
@@ -3526,7 +3957,57 @@ export interface AdDraft {
    * cancels it (`cancel_reason: "edited"`). An older API leaves it out.
    */
   client_approval?: AdClientApproval | null;
+  /**
+   * Only in the answer of `ads.drafts.create()`: the review this draft is in.
+   * Pass it as `batch_id` on the next drafts of the same task. `null` on a
+   * server without reviews; `get()` and `update()` leave it out.
+   */
+  batch_id?: string | null;
+  /**
+   * Only in the answer of `ads.drafts.create()`: the page where the person
+   * checks every draft of the review (the totals a day per currency, the ad
+   * accounts with their caps) and starts them all at once. Only a person
+   * starts a review, in OmniSocials: the API cannot. `null` on a server
+   * without reviews.
+   */
+  batch_review_url?: string | null;
   [key: string]: unknown;
+}
+
+/** `second_chance` of a draft made by `ads.secondChance()` ({@link AdDraft}). */
+export interface AdDraftSecondChance {
+  /** The campaign the ads were copied from. */
+  from_campaign_id: AdId | number;
+  from_name: string | null;
+  /** How many ads were copied (text A and text B of one ad count as one). */
+  ad_count: number;
+  /** Meta: the copies show the original posts, so their likes and comments stay. */
+  keep_engagement: boolean;
+  /** When the originals paused (once a copy ran); `null` before that. */
+  originals_paused_at: string | null;
+  [key: string]: unknown;
+}
+
+/** One ad set of a draft, as {@link AdDraft} `ad_sets` answers it. */
+export interface AdDraftSet {
+  /**
+   * Send it back in `ad_sets[].key` on `ads.drafts.update()` to keep this ad
+   * set. A draft from before ad sets answers its `group_id` here.
+   */
+  key: string;
+  name: string;
+  /** The order in the draft (0 = first). */
+  position: number;
+  /** The ad set's daily amount per network (the lowest of its campaigns), in major units. */
+  budget_amount: number | null;
+  /**
+   * The networks where this ad set has a higher amount (its own amount there,
+   * or the network's minimum). `null` when every network has `budget_amount`.
+   */
+  budget_amounts: Partial<Record<AdPlatform, number>> | null;
+  ads: AdDraftAd[];
+  /** The campaigns of this ad set, one per network. */
+  campaign_ids: AdId[];
 }
 
 /** The client's answer on an ad draft (`client_approval` of {@link AdDraft}). */
