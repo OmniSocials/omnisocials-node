@@ -87,6 +87,7 @@ export type {
   ListPostsParams,
   RecentPlatformPostsParams,
   UserTag,
+  UserTagsResult,
   MediaUrlInput,
   MediaIdInput,
   // Platform options

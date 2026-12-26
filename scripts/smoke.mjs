@@ -1117,6 +1117,89 @@ assert.equal(rl.status, 429);
   }
 }
 
+// ─── A slow post is never sent out twice ──────────────────────────────────────
+// posts.create, createAndPublish and publish send one Idempotency-Key on every
+// attempt, so a retry after a timeout gets the answer of the first attempt.
+{
+  const realFetch = globalThis.fetch;
+  const realSetTimeout = globalThis.setTimeout;
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const lost = () => new TypeError("fetch failed");
+  const failed = (status, code, headers) => ({ status, headers, body: { error: { code, message: code } } });
+  const running = failed(409, "idempotency_in_progress", { "Retry-After": "5" });
+  const done = { status: 201, body: { data: { id: "9001", status: "scheduled" } } };
+  let answers = [];
+  let keys = [];
+  let waits = [];
+  /** Answer the next requests with these; the last one repeats. */
+  const script = (...list) => {
+    answers = list;
+    keys = [];
+    waits = [];
+  };
+  globalThis.fetch = async (_url, init) => {
+    keys.push(init.headers["Idempotency-Key"]);
+    const answer = answers.length > 1 ? answers.shift() : answers[0];
+    if (answer instanceof Error) throw answer;
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
+  };
+  const sdk = new OmniSocials({ apiKey: "omsk_live_smoke", maxRetries: 2 });
+  // The waits between two attempts run at once and are written down.
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === sdk.timeout) return realSetTimeout(fn, ms, ...args);
+    waits.push(ms);
+    return realSetTimeout(fn, 0, ...args);
+  };
+  try {
+    const post = { content: "Hello", channels: ["instagram"] };
+    const calls = {
+      create: () => sdk.posts.create(post),
+      createAndPublish: () => sdk.posts.createAndPublish(post),
+      publish: () => sdk.posts.publish("9001"),
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      script(lost(), failed(503, "storage_unavailable"), done);
+      assert.equal((await call()).data.id, "9001");
+      assert.equal(keys.length, 3, `posts.${name} is sent again after a lost answer and a 503`);
+      assert.match(String(keys[0]), UUID_V4, `posts.${name} sends an Idempotency-Key`);
+      assert.equal(new Set(keys).size, 1, `posts.${name} sends the same key on every attempt`);
+      const [firstKey] = keys;
+
+      script(done);
+      await call();
+      assert.notEqual(keys[0], firstKey, `the next posts.${name} gets its own key`);
+
+      // The first attempt still runs: ask for its answer, not one of the 2 retries.
+      script(lost(), running, running, running, running, done);
+      assert.equal((await call()).data.id, "9001");
+      assert.equal(new Set(keys).size, 1);
+      assert.deepEqual(waits.slice(1), [5000, 5000, 5000, 5000], "it waits as long as Retry-After says");
+
+      // After two minutes the 409 goes to the caller.
+      script(lost(), running);
+      await assert.rejects(call(), (err) => err.status === 409 && err.code === "idempotency_in_progress");
+      assert.equal(waits.slice(1).reduce((sum, ms) => sum + ms, 0), 120_000);
+
+      // The post can be saved when a 500 comes back, and the API keeps no key for it.
+      script(failed(500, "internal_error"));
+      await assert.rejects(call(), (err) => err instanceof APIError && err.status === 500);
+      assert.equal(keys.length, 1, `posts.${name} is not sent again after a 500`);
+
+      script(failed(409, "media_processing", { "Retry-After": "5" }));
+      await assert.rejects(call(), (err) => err.code === "media_processing");
+      assert.equal(keys.length, 1, "another 409 is not sent again");
+    }
+
+    // Every other call stays as it was: no key, and a 500 is retried.
+    script(failed(500, "internal_error"), done);
+    await sdk.posts.update("9001", { content: "Hello again" });
+    assert.deepEqual(keys, [undefined, undefined]);
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.setTimeout = realSetTimeout;
+  }
+}
+
 // ─── Webhook signature round-trip ─────────────────────────────────────────────
 // Generate a signature exactly like backend/services/webhooks/webhookDispatcher.js:
 // signed value `${timestamp}.${rawBody}`, HMAC-SHA256 hex, header `t=<ts>,v1=<hex>`.

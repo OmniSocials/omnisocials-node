@@ -109,9 +109,9 @@ export interface XPostOptionsUpdate extends Omit<XPostOptions, "thread_parts"> {
 export interface BlueskyThreadPartInput {
   /** Post text, up to 300 characters (counted as graphemes; one emoji = 1). */
   text: string;
-  /** Optional per-part media as Library ids from media upload (max 4). Entries accept `{ id, alt }` objects for per-media alt text. */
+  /** Optional per-part media as Library ids from media upload (up to 10 images, or 1 video; combined with media_urls). Entries accept `{ id, alt }` objects for per-media alt text. */
   media_ids?: MediaIdInput[];
-  /** Optional per-part media as external URLs (max 4). Entries accept `{ url, alt }` objects for per-media alt text. */
+  /** Optional per-part media as external URLs (up to 10 images, or 1 video; combined with media_ids). Entries accept `{ url, alt }` objects for per-media alt text. */
   media_urls?: MediaUrlInput[];
 }
 
@@ -160,9 +160,9 @@ export interface MastodonPostOptionsUpdate {
 export interface ThreadsThreadPartInput {
   /** Part text, 1 to 500 characters. */
   text: string;
-  /** Optional per-part media as Library ids from media upload (max 10, images and/or videos). Entries accept `{ id, alt }` objects for per-media alt text. */
+  /** Optional per-part media as Library ids from media upload (max 20 combined with media_urls, images and/or videos). Entries accept `{ id, alt }` objects for per-media alt text. */
   media_ids?: MediaIdInput[];
-  /** Optional per-part media as external URLs (max 10, images and/or videos). Entries accept `{ url, alt }` objects for per-media alt text. */
+  /** Optional per-part media as external URLs (max 20 combined with media_ids, images and/or videos). Entries accept `{ url, alt }` objects for per-media alt text. */
   media_urls?: MediaUrlInput[];
 }
 
@@ -372,11 +372,28 @@ export interface LinkedInPollInput {
 
 // ─── Posts ───────────────────────────────────────────────────────────────────
 
+/**
+ * One Instagram user tag. On a photo the tag sits at `x`/`y` (0 to 1 from the
+ * top-left; the centre when both are left out). A Reel, a single video or a
+ * carousel video slide takes the username only. `image_index` = the slide of
+ * a carousel or Story (videos counted).
+ */
 export interface UserTag {
   username: string;
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
   image_index?: number;
+}
+
+/**
+ * Read-only `user_tags_result` on a published Instagram post: the tags sent
+ * per slide, and the tags Instagram refused on a video (that video published
+ * without them).
+ */
+export interface UserTagsResult {
+  at?: string;
+  sent?: Array<{ slide: number; usernames: string[] }>;
+  dropped?: Array<{ slide: number; usernames: string[]; reason?: string }>;
 }
 
 /** One video-cover choice: a frame offset or a custom image. */
@@ -694,7 +711,9 @@ export interface Post {
   /** Instagram collaborators, echoed when set. */
   collaborators?: string[];
   /** Instagram photo user tags, echoed when set. */
-  user_tags?: Array<{ username: string; x: number; y: number; image_index?: number }>;
+  user_tags?: Array<{ username: string; x?: number; y?: number; image_index?: number }>;
+  /** Instagram, after publish: tags sent and tags Instagram refused on a video. */
+  user_tags_result?: UserTagsResult | null;
   /** Stored video thumbnail (base + per-platform overrides); null when none was chosen. */
   video_cover?: VideoCover | null;
   source?: string | null;

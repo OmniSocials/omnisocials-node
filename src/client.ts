@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   APIConnectionError,
   AuthenticationError,
@@ -26,11 +27,13 @@ import { AdsResource } from "./resources/ads.js";
 import { WebhooksResource } from "./resources/webhooks.js";
 import { InboxResource } from "./resources/inbox.js";
 
-export const VERSION = "0.24.0";
+export const VERSION = "0.24.1";
 
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_RETRIES = 2;
+/** How long a call waits, in total, for the answer of its first attempt. */
+const MAX_IN_PROGRESS_WAIT_MS = 120_000;
 const USER_AGENT = `omnisocials-node/${VERSION}`;
 
 export interface OmniSocialsOptions {
@@ -56,12 +59,24 @@ export interface RequestOptions {
   /**
    * `"rate_limit"`: retry only a 429. A call that can start ad spend uses it:
    * after a 5xx or a timeout the first attempt may have gone through.
+   *
+   * `"idempotent"`: send one `Idempotency-Key` on every attempt, so a retry
+   * gets the answer of the first attempt and nothing is made twice. The calls
+   * that create or publish a post use it. A 500 is not retried: the post may
+   * be saved, and the API keeps no key for an error answer.
    */
-  retry?: "rate_limit";
+  retry?: "rate_limit" | "idempotent";
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Whether a request with this error status may be sent again. */
+function isRetryable(status: number, retry: RequestOptions["retry"]): boolean {
+  if (status === 429) return true;
+  if (status < 500 || retry === "rate_limit") return false;
+  return !(retry === "idempotent" && status === 500);
 }
 
 /** Parse a Retry-After header value (delta-seconds or HTTP-date) to seconds. */
@@ -187,6 +202,7 @@ export class OmniSocials {
    * Core request loop: builds the URL, sends the request with a timeout via
    * AbortController, and retries 429 / 5xx / connection errors with
    * exponential backoff + jitter (honoring Retry-After when present).
+   * `options.retry` narrows that for calls that must not run twice.
    * Returns the parsed response body as-is; 204 returns null.
    */
   async request<T>(
@@ -211,7 +227,11 @@ export class OmniSocials {
       body = JSON.stringify(options.body);
     }
 
+    const idempotent = options.retry === "idempotent";
+    if (idempotent) headers["Idempotency-Key"] = randomUUID();
+
     let attempt = 0;
+    let waitedMs = 0;
     for (;;) {
       let response: Response;
       try {
@@ -247,15 +267,29 @@ export class OmniSocials {
       }
 
       const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-      const retryable =
-        response.status === 429 || (response.status >= 500 && options.retry !== "rate_limit");
-      if (retryable && attempt < this.maxRetries) {
+      if (isRetryable(response.status, options.retry) && attempt < this.maxRetries) {
         await sleep(this.backoffMs(attempt, retryAfter));
         attempt += 1;
         continue;
       }
 
-      throw await this.responseToError(response, retryAfter);
+      const error = await this.responseToError(response, retryAfter);
+      if (
+        idempotent &&
+        error.code === "idempotency_in_progress" &&
+        waitedMs < MAX_IN_PROGRESS_WAIT_MS
+      ) {
+        // The first attempt still runs: ask for its answer until it is there.
+        // Not a retry, so it does not count as one.
+        const waitMs = Math.min(
+          Math.min(Math.max(retryAfter ?? 5, 1), 30) * 1000,
+          MAX_IN_PROGRESS_WAIT_MS - waitedMs
+        );
+        await sleep(waitMs);
+        waitedMs += waitMs;
+        continue;
+      }
+      throw error;
     }
   }
 

@@ -94,7 +94,7 @@ export class PostsResource {
    * `400 invalid_media`: upload it again.
    */
   create(params: CreatePostParams): Promise<CreatePostResponse> {
-    return this.client.post("/posts/create", params);
+    return this.client.post("/posts/create", params, { retry: "idempotent" });
   }
 
   /**
@@ -106,7 +106,7 @@ export class PostsResource {
   createAndPublish(
     params: Omit<CreatePostParams, "scheduled_at">
   ): Promise<CreatePostResponse> {
-    return this.client.post("/posts/create-and-publish", params);
+    return this.client.post("/posts/create-and-publish", params, { retry: "idempotent" });
   }
 
   /**
@@ -153,7 +153,9 @@ export class PostsResource {
    * `approval_workflow_id`).
    */
   publish(id: string): Promise<ItemResponse<Post>> {
-    return this.client.post(`/posts/${encodeURIComponent(id)}/publish`);
+    return this.client.post(`/posts/${encodeURIComponent(id)}/publish`, undefined, {
+      retry: "idempotent",
+    });
   }
 
   /**

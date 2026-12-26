@@ -52,6 +52,8 @@ const client = new OmniSocials({
 
 Retries use exponential backoff (0.5s, 1s, 2s, ...) with jitter and honor the `Retry-After` header. Other 4xx responses are never retried.
 
+**No double posts.** `posts.create`, `posts.createAndPublish` and `posts.publish` send one `Idempotency-Key` per call, the same on every attempt. When the first attempt was only slow, the retry gets its answer (the call waits up to 2 minutes for it) and no second post is made. A `500` on these calls is not retried, because the post can already be saved. When such a call still throws a timeout or a 5xx, look in `posts.list()` before you call it again: a new call has a new key.
+
 ## Rate limits
 
 The API allows **100 requests per minute** per API key. When you exceed it, the SDK retries automatically (respecting `Retry-After`); if retries are exhausted it throws a `RateLimitError` whose `retryAfter` property holds the seconds to wait.

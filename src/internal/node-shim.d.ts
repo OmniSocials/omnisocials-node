@@ -14,6 +14,7 @@ declare module "node:crypto" {
     digest(encoding: "hex"): string;
   }
   export function createHmac(algorithm: string, key: string | Uint8Array): Hmac;
+  export function randomUUID(): string;
   export function timingSafeEqual(a: ArrayBufferView, b: ArrayBufferView): boolean;
 }
 
