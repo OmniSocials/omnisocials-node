@@ -33,6 +33,7 @@ export { AnalyticsResource } from "./resources/analytics.js";
 export { CreditsResource } from "./resources/credits.js";
 export { LocationsResource } from "./resources/locations.js";
 export { AudioResource } from "./resources/audio.js";
+export { InstagramResource } from "./resources/instagram.js";
 export { PinterestResource } from "./resources/pinterest.js";
 export { AutomationsResource } from "./resources/automations.js";
 export {
@@ -198,6 +199,9 @@ export type {
   // Audio
   AudioTrack,
   AudioSearchResponse,
+  // Instagram
+  InstagramAccount,
+  InstagramLookupResponse,
   // Pinterest
   PinterestProduct,
   PinterestProductGroup,

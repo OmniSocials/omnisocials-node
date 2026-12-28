@@ -56,6 +56,7 @@ const surface = {
   analytics: ["post", "posts", "refreshPost", "overview", "accounts", "bestTimes", "tags"],
   credits: ["get"],
   locations: ["search", "validate"],
+  instagram: ["lookup"],
   pinterest: ["listProducts", "validateProduct"],
   automations: ["list", "get", "create", "update", "delete", "listEvents", "results", "eventStory"],
   ads: ["listAccounts", "capabilities", "list", "get", "boost", "boostMulti", "update", "activate", "activateMulti", "pause", "resume", "delete", "overview", "suggestions", "researchKeywords", "keywordMetrics", "secondChance"],

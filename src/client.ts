@@ -21,13 +21,14 @@ import { AnalyticsResource } from "./resources/analytics.js";
 import { CreditsResource } from "./resources/credits.js";
 import { LocationsResource } from "./resources/locations.js";
 import { AudioResource } from "./resources/audio.js";
+import { InstagramResource } from "./resources/instagram.js";
 import { PinterestResource } from "./resources/pinterest.js";
 import { AutomationsResource } from "./resources/automations.js";
 import { AdsResource } from "./resources/ads.js";
 import { WebhooksResource } from "./resources/webhooks.js";
 import { InboxResource } from "./resources/inbox.js";
 
-export const VERSION = "0.24.1";
+export const VERSION = "0.25.0";
 
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -114,6 +115,7 @@ export class OmniSocials {
   readonly credits: CreditsResource;
   readonly locations: LocationsResource;
   readonly audio: AudioResource;
+  readonly instagram: InstagramResource;
   readonly pinterest: PinterestResource;
   readonly automations: AutomationsResource;
   readonly ads: AdsResource;
@@ -158,6 +160,7 @@ export class OmniSocials {
     this.credits = new CreditsResource(this);
     this.locations = new LocationsResource(this);
     this.audio = new AudioResource(this);
+    this.instagram = new InstagramResource(this);
     this.pinterest = new PinterestResource(this);
     this.automations = new AutomationsResource(this);
     this.ads = new AdsResource(this);

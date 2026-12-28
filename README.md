@@ -760,6 +760,21 @@ if (spots.locations?.length) {
 }
 ```
 
+## Check an Instagram username
+
+Check a username before you tag it in `user_tags`: is it a public business or creator account, and is it the right person?
+
+```typescript
+const { data } = await client.instagram.lookup("natgeo");
+if (data.found) {
+  console.log(data.account.id, data.account.name);
+} else {
+  console.log(data.reason); // ask a person to check it
+}
+```
+
+"Not found" does not prove that the username is free: Instagram gives the same answer for a personal, private or age-restricted account. A lookup that could not run throws an API error (`facebook_not_connected`, `facebook_page_not_linked`, `lookup_limit_reached` and others), never "not found". The workspace needs its Instagram account and a Facebook login with the Page linked to it. 100 lookups an hour per workspace.
+
 ## Pinterest product tags
 
 Tag products on a Pin so people can shop the items in the image. `client.pinterest.listProducts()` returns the product Pins of the connected Pinterest account; pass their `pin_id` values (max 24) as `pinterest.product_tags` on the post. Only product Pins of your own account can be tagged; products of other merchants cannot. The tags are added right after the Pin is published. A product that Pinterest refuses never fails the post: the outcome is on the post as `pinterest.product_tags_result` (`requested`, `tagged`, `skipped`, `error`).

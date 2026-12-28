@@ -2187,6 +2187,30 @@ export interface AudioSearchResponse {
   [key: string]: unknown;
 }
 
+// ─── Instagram ───────────────────────────────────────────────────────────────
+
+export interface InstagramAccount {
+  id: string | null;
+  username: string;
+  name: string | null;
+  /** Temporary link of Instagram; copy the picture when you want to keep it. */
+  profile_picture_url: string | null;
+  [key: string]: unknown;
+}
+
+export interface InstagramLookupResponse {
+  data: {
+    /** The username that was looked up, in small letters and without `@`. */
+    username: string;
+    /** `true` when a public business or creator account has this username. */
+    found: boolean;
+    account: InstagramAccount | null;
+    /** Why nothing was found; `null` when `found` is `true`. */
+    reason: string | null;
+    [key: string]: unknown;
+  };
+}
+
 // ─── Pinterest ───────────────────────────────────────────────────────────────
 
 /** One product Pin from `pinterest.listProducts()`. */
