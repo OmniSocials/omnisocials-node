@@ -60,6 +60,7 @@ export class AnalyticsResource {
    * `data`). `tag` narrows the post numbers to the posts with that tag
    * (account numbers stay those of the whole account). Posts made outside
    * OmniSocials count unless `include_outside_posts: false`.
+   * `exclude_channels` leaves channels out of every number.
    */
   overview(
     params: AnalyticsOverviewParams = {}
@@ -71,6 +72,9 @@ export class AnalyticsResource {
       tag: Array.isArray(params.tag) ? params.tag.join(",") : params.tag,
       timezone: params.timezone,
       include_outside_posts: params.include_outside_posts,
+      exclude_channels: Array.isArray(params.exclude_channels)
+        ? params.exclude_channels.join(",") || undefined
+        : params.exclude_channels,
     });
   }
 

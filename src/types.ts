@@ -1958,6 +1958,10 @@ export interface AnalyticsOverview {
   timezone: string;
   /** Posts made outside OmniSocials count in every number. False with `include_outside_posts: false` or a `tag`. */
   outside_posts_included: boolean;
+  /** The connected channels that count in the numbers. */
+  channels: string[];
+  /** The channels left out with `exclude_channels`. */
+  excluded_channels: string[];
   [key: string]: unknown;
 }
 
@@ -1995,6 +1999,12 @@ export interface AnalyticsOverviewParams {
   timezone?: string;
   /** Count posts made outside OmniSocials (default true, as the switch on the Analytics page). */
   include_outside_posts?: boolean;
+  /**
+   * Channels to leave out of every number, followers included, e.g. `["x"]`.
+   * An unknown name answers `400 invalid_channel`, leaving out every
+   * connected channel `400 no_channels_left`.
+   */
+  exclude_channels?: string | string[];
 }
 
 export interface AccountAnalyticsParams {

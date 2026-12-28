@@ -479,6 +479,15 @@ assert.equal(rl.status, 429);
     assert.equal(last().url.searchParams.get("period"), "7d");
     assert.equal(last().url.searchParams.get("timezone"), "Europe/Amsterdam");
     assert.equal(last().url.searchParams.get("include_outside_posts"), "false");
+    assert.equal(last().url.searchParams.has("exclude_channels"), false);
+
+    // exclude_channels (2026-12-28): an array or a string; an empty array sends nothing.
+    await tagged.analytics.overview({ exclude_channels: ["x", "linkedin_page"] });
+    assert.equal(last().url.searchParams.get("exclude_channels"), "x,linkedin_page");
+    await tagged.analytics.overview({ exclude_channels: "x" });
+    assert.equal(last().url.searchParams.get("exclude_channels"), "x");
+    await tagged.analytics.overview({ exclude_channels: [] });
+    assert.equal(last().url.searchParams.has("exclude_channels"), false);
 
     await tagged.posts.update("1024", { tags: null });
     assert.equal(last().method, "PATCH");
